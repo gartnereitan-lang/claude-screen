@@ -25,5 +25,15 @@ contextBridge.exposeInMainWorld('shell', {
   attachFiles: files => ipcRenderer.invoke('attach-files', files),
   copyText: t => ipcRenderer.send('copy-text', t),
   chatAction: (id, action, value) => ipcRenderer.invoke('chat-action', id, action, value),
+  cv: (method, ...args) => ipcRenderer.invoke('cv', method, args),
+  go: p => ipcRenderer.send('go', p),
+  usage: () => ipcRenderer.invoke('usage'),
+  onUsage: fn => ipcRenderer.on('usage', (_e, u) => fn(u)),
+  queueList: () => ipcRenderer.invoke('queue-list'),
+  queueAdd: item => ipcRenderer.invoke('queue-add', item),
+  queueRemove: id => ipcRenderer.invoke('queue-remove', id),
+  onQueue: fn => ipcRenderer.on('queue', (_e, q) => fn(q)),
+  onQueueSent: fn => ipcRenderer.on('queue-sent', (_e, it) => fn(it)),
+  setTheme: t => ipcRenderer.send('theme', t),
   reloadChat: () => ipcRenderer.send('chat-reload')
 });

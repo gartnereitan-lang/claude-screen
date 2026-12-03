@@ -2,150 +2,105 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:">
 <title>Claude Screen</title>
-<style>
-  :root { --accent: #d97757; --glow: 0; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; overflow: hidden; background: #05050b; color: #f1ece4; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; user-select: none; }
-  canvas#bg { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-  #bar { position: fixed; top: 0; left: 0; right: 0; height: 38px; display: flex; align-items: center; gap: 14px; padding: 0 150px 0 16px; -webkit-app-region: drag; z-index: 5; }
-  #brand { font-weight: 800; letter-spacing: .32em; font-size: 12px; opacity: .9; }
-  #status { font-size: 11px; letter-spacing: .25em; text-transform: uppercase; color: var(--accent); transition: color .4s; }
-  #status::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 8px; box-shadow: 0 0 10px var(--accent); vertical-align: 1px; }
-  .spacer { flex: 1; }
-  .btn { -webkit-app-region: no-drag; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); color: #e8e2d8; font-size: 11.5px; padding: 5px 11px; border-radius: 8px; cursor: pointer; letter-spacing: .04em; }
-  .btn:hover { background: rgba(255,255,255,.13); }
-  .btn.on { border-color: var(--accent); color: #fff; }
-  #frame { position: fixed; border-radius: 18px; pointer-events: none; transition: box-shadow .5s, border-color .5s; border: 1px solid rgba(255,255,255,.12); box-shadow: 0 0 calc(20px + 60px * var(--glow)) calc(-4px + 6px * var(--glow)) var(--accent), 0 30px 80px rgba(0,0,0,.6); z-index: 5; }
-  #panel { position: fixed; right: 18px; top: 50px; width: 420px; max-height: calc(100% - 70px); overflow: auto; background: rgba(14,13,22,.94); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 16px; z-index: 10; display: none; backdrop-filter: blur(20px); user-select: text; }
-  #panel h3 { font-size: 13px; letter-spacing: .2em; margin-bottom: 4px; }
-  #panel p.sub { font-size: 12px; opacity: .6; margin-bottom: 12px; }
-  .ext { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid rgba(255,255,255,.07); font-size: 12.5px; }
-  .ext .n { flex: 1; } .ext .n small { display: block; opacity: .5; font-size: 11px; }
-  .tag { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(255,255,255,.08); }
-  .tag.ok { background: rgba(80,200,120,.2); color: #8fe3a9; } .tag.err { background: rgba(230,80,80,.2); color: #f0a0a0; }
-  #others { margin-top: 10px; font-size: 12px; opacity: .8; } #others summary { cursor: pointer; padding: 6px 0; }
-  #convo { position: fixed; z-index: 3; display: none; flex-direction: column; border-radius: 18px; background: linear-gradient(180deg, rgba(14,12,24,.55), rgba(8,7,14,.72)); border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(14px); box-shadow: 0 0 calc(10px + 40px * var(--glow)) calc(-8px + 4px * var(--glow)) var(--accent); overflow: hidden; }
-  #convoTop { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 11px; letter-spacing: .2em; opacity: .85; }
-  #convoTop .t { flex: 1; letter-spacing: .02em; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #msgs { flex: 1; overflow-y: auto; padding: 18px max(20px, calc((100% - 860px) / 2)) 8px; user-select: text; scroll-behavior: smooth; }
-  #msgs::-webkit-scrollbar { width: 8px; } #msgs::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 4px; }
-  .m { margin: 0 0 18px; font-size: 15px; line-height: 1.6; animation: fadein .35s ease; }
-  .m.user { margin-left: 18%; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.08); padding: 10px 14px; border-radius: 14px 14px 4px 14px; white-space: pre-wrap; }
-  .m.claude { border-left: 2px solid var(--accent); padding-left: 14px; }
-  .m.claude p { margin: 0 0 10px; } .m.claude h4 { margin: 12px 0 6px; font-size: 16px; }
-  .m.claude ul { margin: 0 0 10px 18px; }
-  .m pre { background: rgba(0,0,0,.45); border: 1px solid rgba(255,255,255,.08); border-radius: 10px; padding: 10px 12px; overflow-x: auto; font: 13px/1.5 Consolas, "Cascadia Code", monospace; margin: 0 0 10px; white-space: pre; }
-  .m code { font-family: Consolas, monospace; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; font-size: .9em; }
-  .m pre code { background: none; padding: 0; }
-  @keyframes fadein { from { opacity: 0; transform: translateY(8px); } }
-  #empty { opacity: .45; text-align: center; margin-top: 30%; font-size: 14px; letter-spacing: .05em; }
-  #composer { display: flex; padding-left: max(14px, calc((100% - 860px) / 2)) !important; padding-right: max(14px, calc((100% - 860px) / 2)) !important; gap: 10px; align-items: flex-end; padding: 12px 14px 14px; border-top: 1px solid rgba(255,255,255,.06); }
-  #prompt { flex: 1; resize: none; overflow-y: hidden; max-height: 200px; min-height: 44px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; color: #f3eee6; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; padding: 11px 14px; outline: none; user-select: text; }
-  #prompt:focus { border-color: var(--accent); box-shadow: 0 0 18px -6px var(--accent); }
-  #clipBtn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #eee; font-size: 17px; cursor: pointer; }
-  #clipBtn:hover { background: rgba(255,255,255,.12); }
-  #attBar { display: none; flex-wrap: wrap; gap: 8px; padding: 10px max(14px, calc((100% - 860px) / 2)) 0; }
-  .att { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 5px 10px 5px 5px; font-size: 12px; max-width: 240px; }
-  .att img { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; }
-  .att span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .att small { opacity: .5; white-space: nowrap; }
-  #convo.drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
-  #plusBtn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #eee; font-size: 20px; cursor: pointer; }
-  #plusBtn:hover { background: rgba(255,255,255,.12); }
-  .m details.tools { margin: 2px 0 10px; }
-  .m details.tools > summary { display: inline-block; list-style: none; cursor: pointer; padding: 4px 10px; font-size: 12px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); color: #cfc8bd; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: none; }
-  .m details.tools > summary::-webkit-details-marker { display: none; }
-  .m details.tools > summary::before { content: "⚙ ▸ "; color: var(--accent); }
-  .m details.tools[open] > summary::before { content: "⚙ ▾ "; }
-  .m details.tools > summary:hover { background: rgba(255,255,255,.1); }
-  .m details.tools[open] { padding: 6px 0 2px 12px; border-left: 1px dashed rgba(255,255,255,.12); }
-  .m details.tools .tool { display: block; margin: 0 0 4px; }
-  .m.user .imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
-  .m.user .imgs img { max-width: 260px; max-height: 200px; border-radius: 10px; cursor: zoom-in; display: block; border: 1px solid rgba(255,255,255,.1); }
-  .m.user .imgph { padding: 18px 14px; border-radius: 10px; background: rgba(255,255,255,.05); font-size: 12px; opacity: .7; }
-  #lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
-  #lightbox img { max-width: 94vw; max-height: 92vh; border-radius: 8px; box-shadow: 0 20px 80px rgba(0,0,0,.8); }
-  .m .tool { display: inline-block; margin: 2px 0 8px; padding: 4px 10px; font-size: 12px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); color: #cfc8bd; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .m .tool::before { content: "⚙ "; color: var(--accent); }
-  .m.claude.live::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
-  .m a { color: var(--accent); }
-  .m.claude ol { margin: 0 0 10px 22px; }
-  .m hr { border: none; border-top: 1px solid rgba(255,255,255,.1); margin: 12px 0; }
-  #sendBtn { width: 44px; height: 44px; border-radius: 50%; border: none; background: var(--accent); color: #140f0c; font-size: 20px; font-weight: 900; cursor: pointer; box-shadow: 0 0 20px -4px var(--accent); }
-  #sendBtn.stop { background: #eee; font-size: 14px; }
-  #miniLabel { position: fixed; z-index: 4; font-size: 9px; opacity: .22 !important; letter-spacing: .22em; opacity: .6; display: none; text-transform: uppercase; }
-  #sidebar { position: fixed; z-index: 3; display: none; flex-direction: column; border-radius: 18px; background: linear-gradient(180deg, rgba(14,12,24,.62), rgba(8,7,14,.78)); border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(14px); padding: 12px 10px 0; overflow: hidden; }
-  #newChatBtn { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); color: #f1ece4; border-radius: 10px; padding: 9px 12px; font-size: 13.5px; cursor: pointer; text-align: left; }
-  #newChatBtn span { color: var(--accent); font-weight: 900; }
-  #newChatBtn:hover { background: rgba(255,255,255,.12); }
-  #chatSearch { margin: 10px 0 6px; background: rgba(0,0,0,.25); border: 1px solid rgba(255,255,255,.08); color: #eee; border-radius: 8px; padding: 7px 10px; font-size: 12.5px; outline: none; user-select: text; }
-  #chatSearch:focus { border-color: var(--accent); }
-  #chatList { flex: 1; overflow-y: auto; margin-right: -4px; padding-right: 4px; }
-  #chatList::-webkit-scrollbar { width: 6px; } #chatList::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 3px; }
-  .cl-group { font-size: 10.5px; letter-spacing: .16em; text-transform: uppercase; opacity: .45; margin: 14px 8px 4px; }
-  .cl-item { display: block; width: 100%; text-align: left; background: none; border: none; color: #e9e3da; font-size: 13px; padding: 7px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cl-item:hover { background: rgba(255,255,255,.07); }
-  .cl-item.on { background: rgba(255,255,255,.1); box-shadow: inset 2px 0 0 var(--accent); }
-  .cl-item .star { color: var(--accent); margin-right: 4px; }
-  .cl-note { font-size: 12px; opacity: .5; padding: 10px; }
-  .m.claude { position: relative; }
-  .copyBtn { position: absolute; right: 0; bottom: -20px; font-size: 11px; background: none; border: none; color: #bbb; opacity: 0; cursor: pointer; padding: 2px 6px; }
-  .m.claude:hover > .copyBtn { opacity: .6; } .copyBtn:hover { opacity: 1 !important; color: #fff; }
-  .m pre { position: relative; }
-  .copyBtn.code { top: 6px; right: 6px; bottom: auto; background: rgba(255,255,255,.08); border-radius: 6px; }
-  .m pre:hover > .copyBtn.code { opacity: .8; }
-  .ctx { position: fixed; z-index: 40; background: rgba(22,20,32,.97); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 5px; min-width: 150px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
-  .ctx button { display: block; width: 100%; text-align: left; background: none; border: none; color: #eee; padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
-  .ctx button:hover { background: rgba(255,255,255,.08); } .ctx button.danger { color: #ff8f8f; }
-  .cl-rename { width: 100%; background: rgba(0,0,0,.4); border: 1px solid var(--accent); color: #fff; border-radius: 8px; padding: 6px 9px; font-size: 13px; outline: none; margin: 1px 0; }
-  .toast { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); opacity: 0; z-index: 45; background: rgba(22,20,32,.96); border: 1px solid rgba(255,255,255,.14); border-radius: 10px; padding: 9px 14px; font-size: 13px; transition: .3s; max-width: 520px; }
-  .toast.on { opacity: 1; transform: translate(-50%, 0); }
-  #confirmBg { position: fixed; inset: 0; z-index: 48; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
-  #confirmBg .box { background: rgba(22,20,32,.98); border: 1px solid rgba(255,255,255,.14); border-radius: 14px; padding: 20px; max-width: 420px; font-size: 14px; }
-  #confirmBg .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-  .btn.danger { border-color: #ff6b6b; color: #ffb0b0; }
-  #updToast { position: fixed; left: 16px; top: 44px; transform: translateY(-14px); opacity: 0; pointer-events: none; z-index: 20; display: flex; gap: 12px; align-items: center; background: rgba(20,18,30,.92); border: 1px solid var(--accent); border-radius: 12px; padding: 8px 10px 8px 14px; font-size: 12.5px; transition: .4s; box-shadow: 0 0 24px -6px var(--accent); }
-  #updToast.on { opacity: 1; transform: none; pointer-events: auto; }
-  #ver { font-size: 11px; opacity: .45; margin-top: 12px; }
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-theme="light">
 <canvas id="bg"></canvas>
-<div id="bar">
-  <span id="brand">CLAUDE</span><span id="status">idle</span>
-  <span class="spacer"></span>
-  <button class="btn" id="fullBtn" title="Show the full claude.ai page (sign in, files, settings)">claude.ai</button>
-  <button class="btn" id="extBtn">Extensions</button>
+<div id="app">
+  <aside id="side">
+    <div class="side-head">
+      <button class="icon" id="collapseBtn" title="Hide sidebar"></button>
+      <span class="brand">Claude</span>
+    </div>
+    <nav id="nav">
+      <button class="nav" id="navNew"><span class="ic" data-i="plus"></span>New chat</button>
+      <button class="nav" id="navSearch"><span class="ic" data-i="search"></span>Search<kbd>Ctrl K</kbd></button>
+      <button class="nav" id="navProjects"><span class="ic" data-i="folder"></span>Projects</button>
+      <button class="nav" data-claude="Artifacts"><span class="ic" data-i="artifact"></span>Artifacts</button>
+      <button class="nav" data-claude="Scheduled"><span class="ic" data-i="clock"></span>Scheduled</button>
+      <button class="nav" data-claude="Plugins"><span class="ic" data-i="plug"></span>Plugins</button>
+    </nav>
+    <div id="lists"><div class="note">Loading chats…</div></div>
+    <button id="account"><span class="avatar" id="avatar">·</span><span class="who" id="who">…</span><span class="plan" id="plan"></span><span class="ic small" data-i="chev"></span></button>
+  </aside>
+
+  <main id="main">
+    <header id="top">
+      <button class="icon" id="expandBtn" title="Show sidebar"></button>
+      <button id="titleBtn"><span id="chatTitle">New chat</span><span class="ic small" data-i="chev"></span></button>
+      <span class="grow"></span>
+      <span id="status"></span>
+    </header>
+
+    <section id="viewChat" class="view">
+      <div id="scroller">
+        <div id="hero"><span class="spark big"></span><h1 id="greet">Hello</h1></div>
+        <div id="msgs"></div>
+      </div>
+      <div id="limitBar"></div>
+      <div id="dock">
+        <div id="composer">
+          <div id="attBar"></div>
+          <div class="crow">
+            <textarea id="prompt" rows="1" placeholder="How can I help you today?"></textarea>
+            <button id="sendBtn" class="send" title="Send"></button>
+          </div>
+        </div>
+        <div id="underRow">
+          <input type="file" id="filePick" multiple hidden>
+          <button class="icon" id="plusBtn" title="Add files, connectors and more"></button>
+          <button class="icon" id="micBtn" title="Dictate"></button>
+          <span class="grow center" id="disclaimer">Claude is AI and can make mistakes.</span>
+          <button class="pill" id="modelBtn" title="Model and effort"><span id="modelName">Model</span> <span id="modelEffort" class="muted"></span></button>
+          <button class="pill" id="permBtn" title="Permission mode"></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="viewProjects" class="view" hidden>
+      <div class="page">
+        <div class="page-head"><h2>Projects</h2></div>
+        <input id="projSearch" class="field" placeholder="Search projects">
+        <div id="projGrid"></div>
+      </div>
+    </section>
+
+    <section id="viewProject" class="view" hidden>
+      <div class="page">
+        <div class="page-head"><button class="link" id="backToProjects">‹ All projects</button></div>
+        <h2 id="projName"></h2>
+        <p id="projDesc" class="muted"></p>
+        <button class="primary" id="projNewChat">New chat in this project</button>
+        <div id="projChats"></div>
+      </div>
+    </section>
+
+    <div id="findBar" hidden><input id="findInput" placeholder="Find in chat"><span id="findCount"></span><button class="icon" id="findPrev" title="Previous">↑</button><button class="icon" id="findNext" title="Next">↓</button><button class="icon" id="findClose" title="Close">✕</button></div>
+  </main>
 </div>
-<div id="sidebar">
-  <button id="newChatBtn"><span>＋</span> New chat</button>
-  <input id="chatSearch" type="text" placeholder="Search chats" spellcheck="false">
-  <div id="chatList"><div class="cl-note">Loading chats…</div></div>
-</div>
-<div id="convo">
-  <div id="convoTop"><span class="t" id="chatTitle">New chat</span></div>
-  <div id="msgs"><div id="empty">Say something.</div></div>
-  <div id="attBar"></div>
-  <div id="composer"><input type="file" id="filePick" multiple hidden><button id="clipBtn" title="Attach files or images (or paste / drag them in)">📎</button><button id="plusBtn" title="Attach files, tools and connectors (opens claude.ai)">＋</button><textarea id="prompt" rows="1" placeholder="Message Claude…  (Enter to send, Shift+Enter for a new line)"></textarea><button id="sendBtn" title="Send">↑</button></div>
-</div>
-<div id="miniLabel">claude.ai · live</div>
-<div id="frame"></div>
-<div id="panel">
-  <h3>EARNING EXTENSIONS</h3>
-  <p class="sub">Pulled from your Chrome profile. Changes apply after a restart.</p>
-  <div id="extList">Loading…</div>
-  <details id="others"><summary>Other Chrome extensions (not loaded)</summary><div id="otherList"></div></details>
-  <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
-    <button class="btn" id="resync">Re-copy logins from Chrome</button>
-    <button class="btn" id="restartBtn">Restart app</button>
-    <button class="btn" id="reloadBtn">Reload Claude</button>
+
+<div id="fullBar" hidden><button class="pill" id="backBtn">← Back to Claude Screen</button><span class="muted">claude.ai</span></div>
+
+<div id="panel" class="modal" hidden>
+  <div class="box wide">
+    <div class="mhead"><h3>Extensions</h3><button class="icon" data-close>✕</button></div>
+    <p class="muted">Loaded from your Chrome profile. Changes apply after a restart.</p>
+    <div id="extList">Loading…</div>
+    <details id="others"><summary>Other Chrome extensions (not loaded)</summary><div id="otherList"></div></details>
+    <div class="row gap"><button class="pill" id="resync">Re-copy logins from Chrome</button><button class="pill" id="restartBtn">Restart app</button><button class="pill" id="reloadBtn">Reload claude.ai</button></div>
+    <div id="ver" class="muted small"></div>
   </div>
-  <div id="ver"></div>
 </div>
-<script src="visuals.js"></script>
-<script src="convo.js"></script>
+
+<div id="searchModal" class="modal" hidden>
+  <div class="box">
+    <input id="searchInput" class="field big" placeholder="Search chats and projects…">
+    <div id="searchResults"></div>
+  </div>
+</div>
+
+<script src="app.js"></script>
 </body>
 </html>

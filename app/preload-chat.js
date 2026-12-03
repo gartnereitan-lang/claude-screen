@@ -1,5 +1,6 @@
 // Runs inside claude.ai. Watches the page and reports what Claude is doing: idle / listening / thinking / talking.
 const { ipcRenderer } = require('electron');
+let testMode = false;
 
 let codeGrow = 0, lastCodeLen = 0;
 let lastLen = 0, lastGrowth = 0, lastKey = 0, lastSent = '', lastMsgEl = null, totalChars = 0;
@@ -194,10 +195,26 @@ function isImageFile(f) {
 function toEntry(m) {
   const role = /human|user/i.test(m.sender || '') ? 'user' : 'claude';
   const parts = [], images = [], otherFiles = [];
+  const pendingCards = new Map(); // tool_use id -> index in parts
   for (const b of Array.isArray(m.content) ? m.content : []) {
     if (!b || typeof b !== 'object') continue;
     if (b.type === 'text' && b.text) parts.push(b.text);
-    else if (b.type === 'tool_use' || b.type === 'server_tool_use') parts.push('⚙ ' + toolLabel(b.name, b.input));
+    else if (b.type === 'tool_use' || b.type === 'server_tool_use') {
+      const name = String(b.name || ''), inp = b.input || {};
+      if (/SendUserFile|present_files/i.test(name) && Array.isArray(inp.files)) {
+        for (const f of inp.files) parts.push('⟦file⟧' + String(f).split(/[\\/]/).pop());
+      } else if (/claude-artifacts__(publish|create_from_type|edit_version)|^Artifact$/i.test(name)) {
+        pendingCards.set(b.id, parts.length);
+        parts.push('⟦artifact⟧' + (inp.title || inp.label || 'Artifact') + '|');
+      } else parts.push('⚙ ' + toolLabel(name, inp));
+    } else if (b.type === 'tool_result' && pendingCards.has(b.tool_use_id)) {
+      const txt = JSON.stringify(b.content || '');
+      const url = (txt.match(/https:\/\/claude\.ai\/[^\s"'\\)<>]+/) || [])[0];
+      const t = (txt.match(/"title\\?"\s*:\s*\\?"([^"\\]+)/) || [])[1];
+      const idx = pendingCards.get(b.tool_use_id);
+      const cur = parts[idx].slice('⟦artifact⟧'.length).split('|')[0];
+      parts[idx] = '⟦artifact⟧' + (t && cur === 'Artifact' ? t : cur) + '|' + (url || '');
+    }
   }
   if (!parts.length && typeof m.text === 'string' && m.text) parts.push(m.text);
   const files = [...(m.files || []), ...(m.files_v2 || []), ...(m.attachments || [])];
@@ -271,10 +288,10 @@ function transcript() {
 
   const loggedOut = /\/login|\/signup/.test(location.pathname) || (!!q('input[type="email"]') && !q('[contenteditable="true"]'));
   const attention = needsAttention();
-  const sig = location.pathname + '|' + loggedOut + '|' + attention + '|' + msgs.length + '|' + msgs.reduce((a, m) => a + m.text.length + (m.images || []).filter(i => i.src || i.failed).length * 7, 0);
+  const sig = location.pathname + '|' + loggedOut + '|' + attention + '|' + modelLabel() + '|' + permLabel() + '|' + composerText() + '|' + isDictating() + '|' + msgs.length + '|' + msgs.reduce((a, m) => a + m.text.length + (m.images || []).filter(i => i.src || i.failed).length * 7, 0);
   if (sig === lastTranscriptSig) return;
   lastTranscriptSig = sig;
-  ipcRenderer.send('transcript', { url: location.pathname, msgs, loggedOut, attention });
+  ipcRenderer.send('transcript', { url: location.pathname, msgs, loggedOut, attention, model: modelLabel(), perm: permLabel(), composer: composerText(), dictating: isDictating() });
 }
 
 // Approval prompts, questions and other cards only claude.ai can show.
@@ -300,12 +317,14 @@ async function ensureOrg() {
   return orgId;
 }
 async function loadChats() {
+  const onClaude = /(^|\.)claude\.ai$/.test(location.hostname);
+  if (!onClaude && !testMode) return; // only claude.ai pages have the chat list
   let chats = null;
   try {
     await ensureOrg();
     if (orgId) {
       const list = await getJson(`/api/organizations/${orgId}/chat_conversations?limit=200`);
-      chats = (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.uuid, name: c.name || '', updated: c.updated_at, starred: !!c.is_starred }));
+      chats = (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.uuid, name: c.name || '', updated: c.updated_at, starred: !!c.is_starred, project: c.project ? { id: c.project.uuid, name: c.project.name } : null }));
     }
   } catch { orgId = null; }
   if (!chats) {
@@ -327,17 +346,151 @@ ipcRenderer.on('refresh-chats', () => loadChats());
 let wasBusyForList = false;
 setInterval(() => { const b = isBusy(); if (wasBusyForList && !b) setTimeout(loadChats, 2500); wasBusyForList = b; }, 1000); // new titles appear after a reply
 
-// ---------- Chat actions from the sidebar ----------
-ipcRenderer.on('chat-action', async (_e, { req, id, action, value }) => {
-  let result = 'ok';
-  try {
+// ---------- Bridge: everything the app asks claude.ai to do ----------
+const sleepP = ms => new Promise(r => setTimeout(r, ms));
+const visible = el => !!(el && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+function btnByLabel(rx) { return qa('button[aria-label]').find(b => rx.test(b.getAttribute('aria-label')) && visible(b)); }
+function modelLabel() { const b = btnByLabel(/^Model:/i); return b ? b.getAttribute('aria-label').replace(/^Model:\s*/i, '') : ''; }
+function permLabel() { const b = btnByLabel(/^Permission mode:/i); return b ? b.getAttribute('aria-label').replace(/^Permission mode:\s*/i, '') : ''; }
+function composerEl() { return q('div.ProseMirror[contenteditable="true"]') || q('[contenteditable="true"][role="textbox"]') || q('div[contenteditable="true"]'); }
+function composerText() { const e = composerEl(); return e ? e.innerText.replace(/\n$/, '') : ''; }
+function dictateBtn() { return btnByLabel(/dictat|stop recording|stop dictation/i); }
+function isDictating() { const b = dictateBtn(); return !!(b && (/stop/i.test(b.getAttribute('aria-label')) || b.getAttribute('aria-pressed') === 'true' || b.getAttribute('data-state') === 'on')); }
+
+// A real-looking click that React / Radix menus respond to.
+function press(el) {
+  if (!el) return false;
+  el.scrollIntoView({ block: 'center' });
+  const r = el.getBoundingClientRect();
+  const o = { bubbles: true, cancelable: true, composed: true, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0, buttons: 1, pointerType: 'mouse', isPrimary: true, pointerId: 1 };
+  el.dispatchEvent(new PointerEvent('pointerover', o)); el.dispatchEvent(new PointerEvent('pointerenter', o)); el.dispatchEvent(new MouseEvent('mouseover', o));
+  el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));
+  el.dispatchEvent(new PointerEvent('pointerup', { ...o, buttons: 0 })); el.dispatchEvent(new MouseEvent('mouseup', { ...o, buttons: 0 }));
+  el.dispatchEvent(new MouseEvent('click', { ...o, buttons: 0 }));
+  return true;
+}
+function key(el, k) { (el || document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, bubbles: true, cancelable: true })); }
+const openMenus = () => qa('[role="menu"]').filter(visible);
+function readMenu() {
+  const menus = openMenus(); const top = menus[menus.length - 1];
+  if (!top) return null;
+  const items = qa('[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]', top).filter(el => el.closest('[role="menu"]') === top && visible(el));
+  return items.map((el, i) => {
+    const lines = el.innerText.split('\n').map(t => t.trim()).filter(Boolean);
+    return { i, title: lines[0] || '', detail: lines.slice(1).join(' · '), checked: el.getAttribute('aria-checked') === 'true' || el.getAttribute('data-state') === 'checked' || !!el.querySelector('[data-state="checked"]'), sub: el.getAttribute('aria-haspopup') === 'menu' || el.hasAttribute('data-has-submenu') || el.getAttribute('aria-expanded') !== null, disabled: el.getAttribute('aria-disabled') === 'true' };
+  });
+}
+async function waitFor(fn, ms = 1500) { const t = Date.now(); while (Date.now() - t < ms) { const v = fn(); if (v) return v; await sleepP(60); } return null; }
+
+const bridge = {
+  async usage() {
+    await ensureOrg();
+    const u = await getJson(`/api/organizations/${orgId}/usage`);
+    const limits = (u.limits || []).map(l => ({ kind: l.kind, group: l.group, percent: l.percent_precise ?? l.percent, resets: l.resets_at }));
+    if (!limits.length) for (const [k, v] of [['session', u.five_hour], ['weekly', u.seven_day]]) if (v) limits.push({ kind: k, group: k, percent: v.utilization, resets: v.resets_at });
+    const over = limits.filter(l => l.percent >= 100);
+    const locked = [u.five_hour, u.seven_day].some(v => v && v.locked_reason);
+    return { limited: over.length > 0 || locked, resetsAt: over.map(l => l.resets).sort().pop() || null, limits };
+  },
+  async account() {
+    const out = { name: '', plan: '' };
+    try { const a = await getJson('/api/account'); out.name = a.display_name || a.full_name || a.name || (a.email_address || '').split('@')[0]; } catch {}
+    try { const orgs = await getJson('/api/organizations'); const o = orgs.find(x => (x.capabilities || []).includes('chat')) || orgs[0]; const caps = (o && o.capabilities) || []; out.plan = caps.includes('claude_max') ? 'Max' : caps.includes('claude_pro') ? 'Pro' : caps.includes('raven') ? 'Team' : 'Free'; } catch {}
+    return out;
+  },
+  async projects() {
+    await ensureOrg();
+    const list = await getJson(`/api/organizations/${orgId}/projects?include_harmony_projects=true&limit=200&with_own_projects=true`);
+    return (Array.isArray(list) ? list : list.data || []).map(p => ({ id: p.uuid, name: p.name, desc: p.description || '', starred: !!p.is_starred, updated: p.updated_at }));
+  },
+  async go(path) { if (typeof path === 'string' && path.startsWith('/')) location.href = path; return 'ok'; },
+  // Menus (model, effort, permission mode, + menu): open claude.ai's own menu and report its items.
+  async menuOpen(labelRx) {
+    bridge.menuClose();
+    await sleepP(80);
+    const rx = new RegExp(labelRx, 'i');
+    const b = btnByLabel(rx) || qa('button').find(x => rx.test(x.innerText.trim()) && visible(x));
+    if (!b) return { error: 'not-found' };
+    press(b);
+    let items = await waitFor(() => openMenus().length && readMenu(), 900);
+    if (!items) { b.focus(); key(b, 'Enter'); items = await waitFor(() => openMenus().length && readMenu(), 900); }
+    return items ? { items } : { error: 'no-menu' };
+  },
+  async menuStep(i) {
+    const before = openMenus().length;
+    const menus = openMenus(); const top = menus[menus.length - 1];
+    if (!top) return { error: 'closed' };
+    const items = qa('[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]', top).filter(el => el.closest('[role="menu"]') === top && visible(el));
+    const el = items[i]; if (!el) return { error: 'no-item' };
+    const sub = el.getAttribute('aria-haspopup') === 'menu' || el.getAttribute('aria-expanded') !== null;
+    if (sub) {
+      el.focus(); press(el); key(el, 'ArrowRight');
+      const opened = await waitFor(() => openMenus().length > before, 900);
+      if (opened) return { items: readMenu() };
+    } else press(el);
+    await sleepP(250);
+    if (openMenus().length > 0 && openMenus().length >= before && !sub) { /* menus that stay open (e.g. toggles) */ return { items: readMenu(), stayed: true }; }
+    return { done: true };
+  },
+  menuClose() { for (let k = 0; k < 4 && openMenus().length; k++) key(document.activeElement, 'Escape'); return 'ok'; },
+  // Retry / edit / copy on a message, by its position in the conversation.
+  async msgAction(index, action, text) {
+    const arts = qa('article[aria-label^="Message"]');
+    const art = arts[index];
+    if (!art) return 'no-message';
+    art.scrollIntoView({ block: 'center' });
+    for (const t of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) art.dispatchEvent(new (t.startsWith('pointer') ? PointerEvent : MouseEvent)(t, { bubbles: true }));
+    await sleepP(150);
+    const find = rx => qa('button[aria-label]', art).find(b => rx.test(b.getAttribute('aria-label'))) || qa('button', art).find(b => rx.test(b.innerText.trim()));
+    if (action === 'retry') {
+      const b = find(/^retry$|regenerate/i); if (!b) return 'no-button';
+      press(b);
+      const m = await waitFor(() => openMenus().length && readMenu(), 600); // some versions ask how to retry
+      if (m && m.length) await bridge.menuStep(0);
+      return 'ok';
+    }
+    if (action === 'edit') {
+      const b = find(/^edit$/i); if (!b) return 'no-button';
+      press(b);
+      const ta = await waitFor(() => q('textarea', art) || q('textarea'), 1500);
+      if (!ta) return 'no-editor';
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(ta, text); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await sleepP(150);
+      const save = qa('button', art).find(x => /^(save|send|submit|update)$/i.test(x.innerText.trim()) || /save|send|submit/i.test(x.getAttribute('aria-label') || ''));
+      if (save) { press(save); return 'ok'; }
+      key(ta, 'Enter'); return 'ok';
+    }
+    return 'bad-action';
+  },
+  async dictate(on) {
+    const b = dictateBtn(); if (!b) return 'no-button';
+    if (!!on !== isDictating()) press(b);
+    await sleepP(300);
+    return isDictating() ? 'on' : 'off';
+  },
+  clearComposer() { const e = composerEl(); if (e) { e.focus(); document.execCommand('selectAll'); document.execCommand('delete'); } return 'ok'; },
+  // Sidebar items that only claude.ai has a page for (Artifacts, Scheduled, Plugins…): click its own link.
+  async navClick(text) {
+    const rx = new RegExp('^' + text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
+    const el = qa('a, button, [role="link"]').find(x => rx.test((x.innerText || '').trim()));
+    if (!el) return 'not-found';
+    press(el); return 'ok';
+  },
+  async chatAction(id, action, value) {
     await ensureOrg();
     const url = `/api/organizations/${orgId}/chat_conversations/${id}`;
-    let r;
-    if (action === 'delete') r = await fetch(url, { method: 'DELETE', credentials: 'include' });
-    else r = await fetch(url, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action === 'star' ? { is_starred: !!value } : { name: String(value).slice(0, 200) }) });
-    if (!r.ok) result = 'http ' + r.status;
-  } catch (err) { result = 'error'; }
-  ipcRenderer.send('chat-action-result', { req, result });
-  if (result === 'ok') { lastChatsSig = ''; loadChats(); if (action === 'delete' && currentChatId() === id) location.href = '/new'; }
+    const r = action === 'delete' ? await fetch(url, { method: 'DELETE', credentials: 'include' })
+      : await fetch(url, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action === 'star' ? { is_starred: !!value } : { name: String(value).slice(0, 200) }) });
+    if (!r.ok) return 'http ' + r.status;
+    lastChatsSig = ''; loadChats();
+    if (action === 'delete' && currentChatId() === id) location.href = '/new';
+    return 'ok';
+  }
+};
+ipcRenderer.on('cv-req', async (_e, { req, method, args }) => {
+  let result;
+  try { result = bridge[method] ? await bridge[method](...(args || [])) : { error: 'no-method' }; }
+  catch (err) { result = { error: String(err && err.message || err) }; }
+  ipcRenderer.send('cv-res', { req, result });
 });

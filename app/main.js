@@ -43,7 +43,9 @@ function verCmp(a, b) {
 function resolveMsg(dir, s) {
   const m = /^__MSG_(.+)__$/.exec(s || '');
   if (!m) return s || '';
-  for (const loc of ['en', 'en_US', 'en_GB']) {
+  let locs = ['en', 'en_US', 'en_GB'];
+  try { locs = locs.concat(fs.readdirSync(path.join(dir, '_locales'))); } catch {}
+  for (const loc of locs) {
     try {
       const msgs = JSON.parse(fs.readFileSync(path.join(dir, '_locales', loc, 'messages.json'), 'utf8'));
       const key = Object.keys(msgs).find(k => k.toLowerCase() === m[1].toLowerCase());
@@ -83,9 +85,10 @@ function findExtensions() {
     const hitsClaude = patterns.some(p => /claude\.ai/i.test(p));
     const allUrls = patterns.some(p => p === '<all_urls>' || /^\*:\/\/\*\/\*$/.test(p) || /^https?:\/\/\*\/\*$/.test(p));
     const money = MONEY_RX.test(name) || MONEY_RX.test(desc);
-    const isClaudeExt = /claude/i.test(name); // skip Claude in Chrome itself
+    // Never load Claude in Chrome itself: a second copy with the same identity fights the real one in Chrome.
+    const isClaudeExt = e.id === 'fcoeoabgfenejglbffodgkkbkcdhcgfn' || /claude|anthropic/i.test(name + ' ' + (m.homepage_url || '') + ' ' + (m.author || '') + ' ' + (m.short_name || ''));
     const candidate = !isClaudeExt && (cfg.forceInclude.includes(e.id) || (hitsClaude && (money || patterns.length < 40)) || (allUrls && money));
-    out.push({ id: e.id, name, desc, version: e.version, dir: e.dir, profile: e.profile, candidate, money, hitsClaude, popup: (m.action || m.browser_action || {}).default_popup || null, loaded: false, error: null });
+    out.push({ id: e.id, isClaude: isClaudeExt, name, desc, version: e.version, dir: e.dir, profile: e.profile, candidate, money, hitsClaude, popup: (m.action || m.browser_action || {}).default_popup || null, loaded: false, error: null });
   }
   return out.sort((a, b) => (b.candidate - a.candidate) || a.name.localeCompare(b.name));
 }
@@ -117,7 +120,11 @@ async function loadExtensions(force = false) {
   const ses = session.defaultSession;
   const api = ses.extensions || ses;
   for (const ext of extInfo) {
-    if (!ext.candidate || cfg.disabled.includes(ext.id)) continue;
+    if (!ext.candidate || cfg.disabled.includes(ext.id)) {
+      // Clean up a copy loaded by an older version, so it can't come back.
+      if (ext.isClaude) { try { fs.rmSync(path.join(EXT_CACHE, ext.id), { recursive: true, force: true }); fs.rmSync(path.join(USER, 'Local Extension Settings', ext.id), { recursive: true, force: true }); } catch {} }
+      continue;
+    }
     try {
       // Copy to a private cache so Chrome updating the folder can't break us mid-run.
       const cacheDir = path.join(EXT_CACHE, ext.id);
@@ -169,10 +176,10 @@ function createWindow() {
   const wb = cfg.bounds || {};
   win = new BrowserWindow({
     width: wb.width || 1500, height: wb.height || 900, x: wb.x, y: wb.y, minWidth: 900, minHeight: 600,
-    backgroundColor: '#05050b', title: 'Claude Screen',
+    backgroundColor: '#faf9f5', title: 'Claude Screen',
     icon: path.join(__dirname, 'icon.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#05050b', symbolColor: '#e8e2d8', height: 38 },
+    titleBarOverlay: { color: '#faf9f5', symbolColor: '#3d3d3a', height: 48 },
     webPreferences: { preload: path.join(__dirname, 'preload-shell.js'), contextIsolation: true, sandbox: false }
   });
   if (cfg.maximized) win.maximize();
@@ -185,7 +192,7 @@ function createWindow() {
   win.on('resize', rememberWindow); win.on('move', rememberWindow);
 
   chatView = new WebContentsView({
-    webPreferences: { preload: path.join(__dirname, 'preload-chat.js'), contextIsolation: true, sandbox: false, session: session.defaultSession }
+    webPreferences: { preload: path.join(__dirname, 'preload-chat.js'), contextIsolation: true, sandbox: false, session: session.defaultSession, backgroundThrottling: false }
   });
   if (chatView.setBorderRadius) chatView.setBorderRadius(16);
   chatView.setBackgroundColor('#1f1e1d');
@@ -230,7 +237,13 @@ function createWindow() {
 
 ipcMain.on('chat-bounds', (_e, b) => {
   if (!chatView || !b) return;
-  if (b.hidden) { chatView.setVisible(false); return; }
+  if (b.hidden || b.offscreen) {
+    // Kept alive and full-size, just off the edge of the window, so claude.ai keeps running normally.
+    chatView.setVisible(true);
+    chatView.setBounds({ x: -6000, y: 0, width: 1200, height: 860 });
+    if (Math.abs(chatView.webContents.getZoomFactor() - 1) > 0.01) chatView.webContents.setZoomFactor(1);
+    return;
+  }
   chatView.setVisible(true);
   chatView.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.max(1, Math.round(b.w)), height: Math.max(1, Math.round(b.h)) });
   const z = b.zoom || 1;
@@ -246,14 +259,14 @@ ipcMain.on('open-chat', (_e, id) => {
 
 // Typing from the visuals: real keystrokes into claude.ai's own message box, then its own Send button.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-ipcMain.handle('send-prompt', async (_e, text) => {
+async function sendPrompt(text) {
   if (!chatView || !text || !text.trim()) return 'empty';
   const wc = chatView.webContents;
   const ok = await wc.executeJavaScript(`(() => {
     const ed = document.querySelector('div.ProseMirror[contenteditable="true"]') || document.querySelector('[contenteditable="true"][role="textbox"]') || document.querySelector('div[contenteditable="true"]') || document.querySelector('textarea');
     if (!ed) return false;
     ed.focus();
-    if (ed.isContentEditable) { const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    if (ed.isContentEditable) { const r = document.createRange(); r.selectNodeContents(ed); const s = getSelection(); s.removeAllRanges(); s.addRange(r); } // replace whatever is there (e.g. dictated text)
     return true;
   })()`).catch(() => false);
   if (!ok) return 'no-composer';
@@ -271,7 +284,8 @@ ipcMain.handle('send-prompt', async (_e, text) => {
   if (!sent) { wc.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); wc.sendInputEvent({ type: 'char', keyCode: '\r' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' }); }
   if (win) win.webContents.focus();
   return 'ok';
-});
+}
+ipcMain.handle('send-prompt', (_e, text) => sendPrompt(text));
 // Attachments: save to a temp folder, then put them into claude.ai's own file input (same as picking files there).
 ipcMain.handle('attach-files', async (_e, files) => {
   if (!chatView || !Array.isArray(files) || !files.length) return 'empty';
@@ -301,18 +315,57 @@ ipcMain.handle('attach-files', async (_e, files) => {
   } catch (e) { return 'error: ' + e.message; }
   finally { if (attachedHere) try { dbg.detach(); } catch {} }
 });
+ipcMain.on('theme', (_e, t) => { try { if (win && t && t.color) { win.setTitleBarOverlay({ color: t.color, symbolColor: t.symbolColor, height: 48 }); win.setBackgroundColor(t.color); } } catch {} });
 ipcMain.on('copy-text', (_e, t) => clipboard.writeText(String(t || '')));
-// Star / rename / delete: run inside claude.ai (where you're signed in).
-let actionSeq = 0;
-const actionWaiters = new Map();
-ipcMain.handle('chat-action', (_e, id, action, value) => new Promise(resolve => {
-  if (!chatView || !/^[0-9a-f-]{36}$/i.test(id || '') || !['star', 'rename', 'delete'].includes(action)) return resolve('bad');
-  const req = ++actionSeq;
-  actionWaiters.set(req, resolve);
-  chatView.webContents.send('chat-action', { req, id, action, value });
-  setTimeout(() => { if (actionWaiters.has(req)) { actionWaiters.delete(req); resolve('timeout'); } }, 15000);
-}));
-ipcMain.on('chat-action-result', (_e, { req, result }) => { const w = actionWaiters.get(req); if (w) { actionWaiters.delete(req); w(result); } });
+// Generic bridge: the app asks the claude.ai page to do something and waits for the answer.
+let cvSeq = 0;
+const cvWaiters = new Map();
+function cv(method, ...args) {
+  return new Promise(resolve => {
+    if (!chatView) return resolve({ error: 'no-view' });
+    const req = ++cvSeq;
+    cvWaiters.set(req, resolve);
+    chatView.webContents.send('cv-req', { req, method, args });
+    setTimeout(() => { if (cvWaiters.has(req)) { cvWaiters.delete(req); resolve({ error: 'timeout' }); } }, 20000);
+  });
+}
+ipcMain.handle('cv', (_e, method, args) => cv(method, ...(args || [])));
+ipcMain.on('cv-res', (_e, { req, result }) => { const w = cvWaiters.get(req); if (w) { cvWaiters.delete(req); w(result); } });
+ipcMain.handle('chat-action', (_e, id, action, value) => /^[0-9a-f-]{36}$/i.test(id || '') && ['star', 'rename', 'delete'].includes(action) ? cv('chatAction', id, action, value) : 'bad');
+ipcMain.on('go', (_e, p) => { if (chatView && typeof p === 'string' && p.startsWith('/')) chatView.webContents.loadURL('https://claude.ai' + p); });
+
+// ---------- Queue: messages written while usage is used up, sent automatically once it resets ----------
+cfg.queue = Array.isArray(cfg.queue) ? cfg.queue : [];
+let usageState = { limited: false, resetsAt: null, limits: [] };
+const pushQueue = () => { saveCfg(); if (win) win.webContents.send('queue', cfg.queue); };
+ipcMain.handle('queue-list', () => cfg.queue);
+ipcMain.handle('queue-add', (_e, item) => {
+  cfg.queue.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), text: String(item.text || ''), chatId: item.chatId || null, projectId: item.projectId || null, at: new Date().toISOString() });
+  pushQueue(); return cfg.queue;
+});
+ipcMain.handle('queue-remove', (_e, id) => { cfg.queue = cfg.queue.filter(q => q.id !== id); pushQueue(); return cfg.queue; });
+ipcMain.handle('usage', async () => { const u = await cv('usage'); if (u && !u.error) usageState = u; return usageState; });
+let queueBusy = false;
+async function processQueue() {
+  if (queueBusy || !cfg.queue.length || !chatView) return;
+  queueBusy = true;
+  try {
+    const u = await cv('usage');
+    if (u && !u.error) { usageState = u; if (win) win.webContents.send('usage', u); }
+    if (!u || u.error || u.limited || claudeBusy) return;
+    const item = cfg.queue[0];
+    const want = item.chatId ? 'https://claude.ai/chat/' + item.chatId : item.projectId ? 'https://claude.ai/project/' + item.projectId : 'https://claude.ai/new';
+    if (!chatView.webContents.getURL().startsWith(want)) {
+      chatView.webContents.loadURL(want);
+      await new Promise(r => chatView.webContents.once('did-finish-load', r));
+      await sleep(4000);
+    }
+    const r = await sendPrompt(item.text);
+    if (r === 'ok') { cfg.queue.shift(); pushQueue(); if (win) win.webContents.send('queue-sent', item); }
+  } catch {} finally { queueBusy = false; }
+}
+setInterval(processQueue, 60 * 1000);
+setInterval(async () => { const u = await cv('usage'); if (u && !u.error) { usageState = u; if (win) win.webContents.send('usage', u); } }, 5 * 60 * 1000);
 ipcMain.handle('stop-reply', () => chatView && chatView.webContents.executeJavaScript(`(() => {
   const b = [...document.querySelectorAll('button[aria-label]')].find(b => /stop/i.test(b.getAttribute('aria-label')));
   if (b) b.click(); return !!b;
@@ -375,6 +428,10 @@ app.whenReady().then(async () => {
     setInterval(maybeApplyUpdate, 60 * 1000);
   }
   session.defaultSession.setUserAgent(CHROME_UA);
+  // Microphone for claude.ai dictation / voice; clipboard for its copy buttons.
+  const okOrigin = u => /^https:\/\/([a-z0-9-]+\.)*claude\.ai/i.test(u || '');
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => cb(['media', 'clipboard-sanitized-write', 'clipboard-read', 'notifications'].includes(perm) && okOrigin(details.requestingUrl || wc.getURL())));
+  session.defaultSession.setPermissionCheckHandler((wc, perm, origin) => ['media', 'clipboard-sanitized-write', 'clipboard-read'].includes(perm) && okOrigin(origin));
   session.defaultSession.webRequest.onBeforeSendHeaders((d, cb) => {
     const h = d.requestHeaders;
     if (authIds.has(d.webContentsId) || (isAuthUrl(d.url) && d.resourceType === 'mainFrame')) {
