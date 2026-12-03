@@ -13,7 +13,7 @@
   const rgb = (c, a = 1) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
 
   // ---------- layout ----------
-  const TOP = 50, PAD = 12, SIDE_W = 280, MINI_H = 150;
+  const TOP = 50, PAD = 12, SIDE_W = 280, MINI_W = 192, MINI_H = 108; // smallest that still shows the page (and its ads) legibly
   function layout() {
     DPR = window.devicePixelRatio || 1;
     W = innerWidth; H = innerHeight;
@@ -28,7 +28,7 @@
       const cx = PAD * 2 + SIDE_W;
       Object.assign(convo.style, { display: 'flex', left: cx + 'px', top: TOP + 'px', width: (W - cx - PAD) + 'px', height: (H - TOP - PAD) + 'px' });
       // claude.ai stays visible (small) at the bottom of the sidebar so its page and any extension ads are on screen.
-      chatRect = { x: PAD + 10, y: H - PAD - 10 - MINI_H, w: SIDE_W - 20, h: MINI_H }; zoom = 0.5;
+      chatRect = { x: PAD + 10, y: H - PAD - 10 - MINI_H, w: MINI_W, h: MINI_H }; zoom = 0.4;
       Object.assign(mini.style, { display: 'block', left: chatRect.x + 'px', top: (chatRect.y - 17) + 'px' });
       document.getElementById('chatList').style.marginBottom = (MINI_H + 34) + 'px';
     }

@@ -3,27 +3,37 @@
   const msgsEl = document.getElementById('msgs');
   const prompt = document.getElementById('prompt');
   const sendBtn = document.getElementById('sendBtn');
-  let busy = false, rendered = [], pending = null, wasLoggedOut = false, lastUrl = '';
+  let busy = false, rendered = [], pending = null, wasLoggedOut = false, lastUrl = '', wasAttention = false, autoFull = false;
 
   const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  const inline = s => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>')
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>');
 
+  // Markdown → HTML for Claude's replies (headings, lists, code, bold/italic, links, tool steps).
   function mdToHtml(md) {
     const out = [];
-    const parts = md.split(/```\n?/);
+    const parts = md.split(/^```[^\n]*\n?/m);
     parts.forEach((part, i) => {
       if (i % 2) { out.push('<pre><code>' + esc(part.replace(/\n$/, '')) + '</code></pre>'); return; }
-      let list = [];
-      const flush = () => { if (list.length) { out.push('<ul>' + list.map(li => '<li>' + inline(li) + '</li>').join('') + '</ul>'); list = []; } };
-      for (const block of part.split(/\n{2,}/)) {
-        const b = block.trim();
-        if (!b) continue;
-        if (b.startsWith('• ')) { b.split('\n').forEach(l => list.push(l.replace(/^•\s*/, ''))); continue; }
-        flush();
-        if (b.startsWith('## ')) out.push('<h4>' + inline(b.slice(3)) + '</h4>');
-        else out.push('<p>' + inline(b).replace(/\n/g, '<br>') + '</p>');
+      let list = null, para = [];
+      const flushPara = () => { if (para.length) { out.push('<p>' + para.map(inline).join('<br>') + '</p>'); para = []; } };
+      const flushList = () => { if (list) { out.push('<' + list.tag + '>' + list.items.map(li => '<li>' + inline(li) + '</li>').join('') + '</' + list.tag + '>'); list = null; } };
+      for (const line of part.split('\n')) {
+        const l = line.trimEnd();
+        let m;
+        if (!l.trim()) { flushPara(); flushList(); continue; }
+        if (l.startsWith('⚙ ')) { flushPara(); flushList(); out.push('<div class="tool">' + esc(l.slice(2)) + '</div>'); continue; }
+        if ((m = /^(#{1,6})\s+(.*)/.exec(l))) { flushPara(); flushList(); out.push('<h4>' + inline(m[2]) + '</h4>'); continue; }
+        if ((m = /^\s*(?:[-*•])\s+(.*)/.exec(l))) { flushPara(); if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; } list.items.push(m[1]); continue; }
+        if ((m = /^\s*\d+[.)]\s+(.*)/.exec(l))) { flushPara(); if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', items: [] }; } list.items.push(m[1]); continue; }
+        if (/^\s*[-*_]{3,}\s*$/.test(l)) { flushPara(); flushList(); out.push('<hr>'); continue; }
+        if (/^>\s?/.test(l)) { flushList(); para.push(l.replace(/^>\s?/, '')); continue; }
+        flushList(); para.push(l);
       }
-      flush();
+      flushPara(); flushList();
     });
     return out.join('');
   }
@@ -45,10 +55,11 @@
         rendered = rendered.slice(0, i);
         const el = document.createElement('div');
         el.className = 'm ' + m.role;
-        msgsEl.insertBefore(el, pending ? pending.el : null);
+        msgsEl.insertBefore(el, pending && m.role === 'user' ? pending.el : null);
         r = { role: m.role, text: null, el };
         rendered.push(r);
       }
+      r.el.classList.toggle('live', !!m.live);
       if (r.text !== m.text) {
         r.text = m.text;
         if (m.role === 'user') r.el.textContent = m.text; else r.el.innerHTML = mdToHtml(m.text);
@@ -65,6 +76,10 @@
     if (!t.loggedOut && wasLoggedOut && window.__getView() === 'full') window.__setView('main');
     window.__onChatUrl && window.__onChatUrl(t.url);
     wasLoggedOut = t.loggedOut;
+    // claude.ai is asking for something (approval, question card): show the full page, come back when it's handled.
+    if (t.attention && !wasAttention && window.__getView() === 'main') { autoFull = true; window.__setView('full'); }
+    if (!t.attention && wasAttention && autoFull) { autoFull = false; if (window.__getView() === 'full') window.__setView('main'); }
+    wasAttention = !!t.attention;
     render(t.msgs || []);
   });
 
@@ -99,6 +114,7 @@
   }
   prompt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   sendBtn.onclick = send;
+  document.getElementById('plusBtn').onclick = () => window.__setView('full'); // attach files, tools, Devices: claude.ai's own + menu
   setTimeout(() => prompt.focus(), 600);
 })();
 

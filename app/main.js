@@ -178,6 +178,9 @@ function createWindow() {
   if (cfg.maximized) win.maximize();
   win.webContents.on('did-finish-load', () => { if (updatePending) win.webContents.send('update-ready', updatePending); });
   win.loadFile(path.join(__dirname, 'shell.html'));
+  // Links inside the conversation open in your normal browser.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); } });
   const rememberWindow = () => { if (!win || win.isDestroyed()) return; cfg.maximized = win.isMaximized(); if (!cfg.maximized && !win.isMinimized() && !win.isFullScreen()) cfg.bounds = win.getBounds(); };
   win.on('resize', rememberWindow); win.on('move', rememberWindow);
 
