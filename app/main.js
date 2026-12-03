@@ -1,5 +1,5 @@
 // Claude Screen — claude.ai in a custom visual shell, with your Chrome earning extensions loaded.
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -272,6 +272,47 @@ ipcMain.handle('send-prompt', async (_e, text) => {
   if (win) win.webContents.focus();
   return 'ok';
 });
+// Attachments: save to a temp folder, then put them into claude.ai's own file input (same as picking files there).
+ipcMain.handle('attach-files', async (_e, files) => {
+  if (!chatView || !Array.isArray(files) || !files.length) return 'empty';
+  const dir = path.join(app.getPath('temp'), 'claude-screen-uploads', String(Date.now()));
+  fs.mkdirSync(dir, { recursive: true });
+  const paths = files.map((f, i) => {
+    const safe = String(f.name || 'file').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120) || 'file';
+    const p = path.join(dir, (files.length > 1 ? i + '_' : '') + safe);
+    fs.writeFileSync(p, Buffer.from(f.data));
+    return p;
+  });
+  const dbg = chatView.webContents.debugger;
+  let attachedHere = false;
+  try {
+    if (!dbg.isAttached()) { dbg.attach('1.3'); attachedHere = true; }
+    const { root } = await dbg.sendCommand('DOM.getDocument', { depth: -1, pierce: true });
+    const { nodeIds } = await dbg.sendCommand('DOM.querySelectorAll', { nodeId: root.nodeId, selector: 'input[type="file"]' });
+    if (!nodeIds.length) return 'no-input';
+    // Prefer the composer's multi-file input.
+    let target = nodeIds[0];
+    for (const id of nodeIds) {
+      const { attributes } = await dbg.sendCommand('DOM.getAttributes', { nodeId: id });
+      if (attributes.includes('multiple')) { target = id; break; }
+    }
+    await dbg.sendCommand('DOM.setFileInputFiles', { nodeId: target, files: paths });
+    return 'ok';
+  } catch (e) { return 'error: ' + e.message; }
+  finally { if (attachedHere) try { dbg.detach(); } catch {} }
+});
+ipcMain.on('copy-text', (_e, t) => clipboard.writeText(String(t || '')));
+// Star / rename / delete: run inside claude.ai (where you're signed in).
+let actionSeq = 0;
+const actionWaiters = new Map();
+ipcMain.handle('chat-action', (_e, id, action, value) => new Promise(resolve => {
+  if (!chatView || !/^[0-9a-f-]{36}$/i.test(id || '') || !['star', 'rename', 'delete'].includes(action)) return resolve('bad');
+  const req = ++actionSeq;
+  actionWaiters.set(req, resolve);
+  chatView.webContents.send('chat-action', { req, id, action, value });
+  setTimeout(() => { if (actionWaiters.has(req)) { actionWaiters.delete(req); resolve('timeout'); } }, 15000);
+}));
+ipcMain.on('chat-action-result', (_e, { req, result }) => { const w = actionWaiters.get(req); if (w) { actionWaiters.delete(req); w(result); } });
 ipcMain.handle('stop-reply', () => chatView && chatView.webContents.executeJavaScript(`(() => {
   const b = [...document.querySelectorAll('button[aria-label]')].find(b => /stop/i.test(b.getAttribute('aria-label')));
   if (b) b.click(); return !!b;

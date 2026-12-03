@@ -44,8 +44,29 @@
   #composer { display: flex; padding-left: max(14px, calc((100% - 860px) / 2)) !important; padding-right: max(14px, calc((100% - 860px) / 2)) !important; gap: 10px; align-items: flex-end; padding: 12px 14px 14px; border-top: 1px solid rgba(255,255,255,.06); }
   #prompt { flex: 1; resize: none; overflow-y: hidden; max-height: 200px; min-height: 44px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; color: #f3eee6; font: 15px/1.45 "Segoe UI", system-ui, sans-serif; padding: 11px 14px; outline: none; user-select: text; }
   #prompt:focus { border-color: var(--accent); box-shadow: 0 0 18px -6px var(--accent); }
+  #clipBtn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #eee; font-size: 17px; cursor: pointer; }
+  #clipBtn:hover { background: rgba(255,255,255,.12); }
+  #attBar { display: none; flex-wrap: wrap; gap: 8px; padding: 10px max(14px, calc((100% - 860px) / 2)) 0; }
+  .att { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 5px 10px 5px 5px; font-size: 12px; max-width: 240px; }
+  .att img { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; }
+  .att span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .att small { opacity: .5; white-space: nowrap; }
+  #convo.drop { outline: 2px dashed var(--accent); outline-offset: -8px; }
   #plusBtn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06); color: #eee; font-size: 20px; cursor: pointer; }
   #plusBtn:hover { background: rgba(255,255,255,.12); }
+  .m details.tools { margin: 2px 0 10px; }
+  .m details.tools > summary { display: inline-block; list-style: none; cursor: pointer; padding: 4px 10px; font-size: 12px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); color: #cfc8bd; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: none; }
+  .m details.tools > summary::-webkit-details-marker { display: none; }
+  .m details.tools > summary::before { content: "⚙ ▸ "; color: var(--accent); }
+  .m details.tools[open] > summary::before { content: "⚙ ▾ "; }
+  .m details.tools > summary:hover { background: rgba(255,255,255,.1); }
+  .m details.tools[open] { padding: 6px 0 2px 12px; border-left: 1px dashed rgba(255,255,255,.12); }
+  .m details.tools .tool { display: block; margin: 0 0 4px; }
+  .m.user .imgs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+  .m.user .imgs img { max-width: 260px; max-height: 200px; border-radius: 10px; cursor: zoom-in; display: block; border: 1px solid rgba(255,255,255,.1); }
+  .m.user .imgph { padding: 18px 14px; border-radius: 10px; background: rgba(255,255,255,.05); font-size: 12px; opacity: .7; }
+  #lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.85); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+  #lightbox img { max-width: 94vw; max-height: 92vh; border-radius: 8px; box-shadow: 0 20px 80px rgba(0,0,0,.8); }
   .m .tool { display: inline-block; margin: 2px 0 8px; padding: 4px 10px; font-size: 12px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.09); color: #cfc8bd; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .m .tool::before { content: "⚙ "; color: var(--accent); }
   .m.claude.live::after { content: "▍"; color: var(--accent); animation: blink 1s steps(2) infinite; }
@@ -55,7 +76,7 @@
   .m hr { border: none; border-top: 1px solid rgba(255,255,255,.1); margin: 12px 0; }
   #sendBtn { width: 44px; height: 44px; border-radius: 50%; border: none; background: var(--accent); color: #140f0c; font-size: 20px; font-weight: 900; cursor: pointer; box-shadow: 0 0 20px -4px var(--accent); }
   #sendBtn.stop { background: #eee; font-size: 14px; }
-  #miniLabel { position: fixed; z-index: 4; font-size: 9.5px; letter-spacing: .22em; opacity: .6; display: none; text-transform: uppercase; }
+  #miniLabel { position: fixed; z-index: 4; font-size: 9px; opacity: .22 !important; letter-spacing: .22em; opacity: .6; display: none; text-transform: uppercase; }
   #sidebar { position: fixed; z-index: 3; display: none; flex-direction: column; border-radius: 18px; background: linear-gradient(180deg, rgba(14,12,24,.62), rgba(8,7,14,.78)); border: 1px solid rgba(255,255,255,.09); backdrop-filter: blur(14px); padding: 12px 10px 0; overflow: hidden; }
   #newChatBtn { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); color: #f1ece4; border-radius: 10px; padding: 9px 12px; font-size: 13.5px; cursor: pointer; text-align: left; }
   #newChatBtn span { color: var(--accent); font-weight: 900; }
@@ -70,6 +91,22 @@
   .cl-item.on { background: rgba(255,255,255,.1); box-shadow: inset 2px 0 0 var(--accent); }
   .cl-item .star { color: var(--accent); margin-right: 4px; }
   .cl-note { font-size: 12px; opacity: .5; padding: 10px; }
+  .m.claude { position: relative; }
+  .copyBtn { position: absolute; right: 0; bottom: -20px; font-size: 11px; background: none; border: none; color: #bbb; opacity: 0; cursor: pointer; padding: 2px 6px; }
+  .m.claude:hover > .copyBtn { opacity: .6; } .copyBtn:hover { opacity: 1 !important; color: #fff; }
+  .m pre { position: relative; }
+  .copyBtn.code { top: 6px; right: 6px; bottom: auto; background: rgba(255,255,255,.08); border-radius: 6px; }
+  .m pre:hover > .copyBtn.code { opacity: .8; }
+  .ctx { position: fixed; z-index: 40; background: rgba(22,20,32,.97); border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 5px; min-width: 150px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  .ctx button { display: block; width: 100%; text-align: left; background: none; border: none; color: #eee; padding: 7px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+  .ctx button:hover { background: rgba(255,255,255,.08); } .ctx button.danger { color: #ff8f8f; }
+  .cl-rename { width: 100%; background: rgba(0,0,0,.4); border: 1px solid var(--accent); color: #fff; border-radius: 8px; padding: 6px 9px; font-size: 13px; outline: none; margin: 1px 0; }
+  .toast { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); opacity: 0; z-index: 45; background: rgba(22,20,32,.96); border: 1px solid rgba(255,255,255,.14); border-radius: 10px; padding: 9px 14px; font-size: 13px; transition: .3s; max-width: 520px; }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+  #confirmBg { position: fixed; inset: 0; z-index: 48; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+  #confirmBg .box { background: rgba(22,20,32,.98); border: 1px solid rgba(255,255,255,.14); border-radius: 14px; padding: 20px; max-width: 420px; font-size: 14px; }
+  #confirmBg .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .btn.danger { border-color: #ff6b6b; color: #ffb0b0; }
   #updToast { position: fixed; left: 16px; top: 44px; transform: translateY(-14px); opacity: 0; pointer-events: none; z-index: 20; display: flex; gap: 12px; align-items: center; background: rgba(20,18,30,.92); border: 1px solid var(--accent); border-radius: 12px; padding: 8px 10px 8px 14px; font-size: 12.5px; transition: .4s; box-shadow: 0 0 24px -6px var(--accent); }
   #updToast.on { opacity: 1; transform: none; pointer-events: auto; }
   #ver { font-size: 11px; opacity: .45; margin-top: 12px; }
@@ -91,7 +128,8 @@
 <div id="convo">
   <div id="convoTop"><span class="t" id="chatTitle">New chat</span></div>
   <div id="msgs"><div id="empty">Say something.</div></div>
-  <div id="composer"><button id="plusBtn" title="Attach files, tools and connectors (opens claude.ai)">＋</button><textarea id="prompt" rows="1" placeholder="Message Claude…  (Enter to send, Shift+Enter for a new line)"></textarea><button id="sendBtn" title="Send">↑</button></div>
+  <div id="attBar"></div>
+  <div id="composer"><input type="file" id="filePick" multiple hidden><button id="clipBtn" title="Attach files or images (or paste / drag them in)">📎</button><button id="plusBtn" title="Attach files, tools and connectors (opens claude.ai)">＋</button><textarea id="prompt" rows="1" placeholder="Message Claude…  (Enter to send, Shift+Enter for a new line)"></textarea><button id="sendBtn" title="Send">↑</button></div>
 </div>
 <div id="miniLabel">claude.ai · live</div>
 <div id="frame"></div>

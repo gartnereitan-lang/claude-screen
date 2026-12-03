@@ -22,5 +22,8 @@ contextBridge.exposeInMainWorld('shell', {
   onChats: fn => ipcRenderer.on('chats', (_e, c) => fn(c)),
   getChats: () => ipcRenderer.invoke('get-chats'),
   openChat: id => ipcRenderer.send('open-chat', id),
+  attachFiles: files => ipcRenderer.invoke('attach-files', files),
+  copyText: t => ipcRenderer.send('copy-text', t),
+  chatAction: (id, action, value) => ipcRenderer.invoke('chat-action', id, action, value),
   reloadChat: () => ipcRenderer.send('chat-reload')
 });

@@ -34,7 +34,8 @@
     }
     if (panel.style.display === 'block') { window.shell.setChatBounds({ hidden: true }); frameEl.style.display = 'none'; }
     else {
-      Object.assign(frameEl.style, { display: 'block', left: chatRect.x + 'px', top: chatRect.y + 'px', width: chatRect.w + 'px', height: chatRect.h + 'px', borderRadius: view === 'full' ? '18px' : '10px' });
+      // Glow outline only around the full claude.ai page; the small box stays quiet.
+      Object.assign(frameEl.style, { display: view === 'full' ? 'block' : 'none', left: chatRect.x + 'px', top: chatRect.y + 'px', width: chatRect.w + 'px', height: chatRect.h + 'px', borderRadius: '18px' });
       window.shell.setChatBounds({ ...chatRect, zoom });
     }
     const fb = document.getElementById('fullBtn');

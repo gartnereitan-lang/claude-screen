@@ -124,7 +124,7 @@ function domTranscript() {
 }
 
 // ---- Full history (with tool steps) from claude.ai's own conversation data ----
-let apiMsgs = null, apiFor = null, apiStamp = null, apiLoading = false, liveText = '';
+let apiMsgsRaw = null, apiMsgs = null, apiFor = null, apiStamp = null, apiLoading = false, liveText = '';
 const chatUpdated = new Map(); // chat id -> updated_at, from the sidebar list
 const currentChatId = () => { const m = /\/chat\/([0-9a-f-]{36})/i.exec(location.pathname); return m ? m[1] : null; };
 
@@ -161,18 +161,60 @@ function toolLabel(name, input) {
   if (/^bash$|device_bash/i.test(raw)) return 'Ran a command' + (hint ? ': ' + short(hint) : '');
   return n + (hint ? ': ' + short(hint) : '');
 }
+// Attached images: fetched here (same site as claude.ai, so your login applies) and passed on as data URLs.
+const imgCache = new Map(); // key -> data URL | 'pending' | 'failed'
+function collectUrls(o, out = [], depth = 0) {
+  if (!o || typeof o !== 'object' || depth > 3) return out;
+  for (const [k, v] of Object.entries(o)) {
+    if (typeof v === 'string' && /url/i.test(k) && /^(\/|https:\/\/([a-z0-9-]+\.)*claude\.ai\/)/.test(v)) out.push({ k, v });
+    else if (v && typeof v === 'object') collectUrls(v, out, depth + 1);
+  }
+  return out;
+}
+function rankUrl(u) { return /preview/i.test(u.k + u.v) ? 0 : /thumb/i.test(u.k + u.v) ? 1 : 2; }
+async function loadImage(key, urls) {
+  imgCache.set(key, 'pending');
+  for (const u of urls) {
+    try {
+      const r = await fetch(u.v, { credentials: 'include' });
+      const type = r.headers.get('content-type') || '';
+      if (!r.ok || !/^image\//.test(type)) continue;
+      const blob = await r.blob();
+      const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(blob); });
+      if (data) { imgCache.set(key, data); lastTranscriptSig = ''; return; }
+    } catch {}
+  }
+  imgCache.set(key, 'failed'); lastTranscriptSig = '';
+}
+function isImageFile(f) {
+  const kind = String(f.file_kind || f.kind || f.file_type || '');
+  return /image/i.test(kind) || /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.file_name || f.name || '');
+}
+
 function toEntry(m) {
   const role = /human|user/i.test(m.sender || '') ? 'user' : 'claude';
-  const parts = [];
+  const parts = [], images = [], otherFiles = [];
   for (const b of Array.isArray(m.content) ? m.content : []) {
     if (!b || typeof b !== 'object') continue;
     if (b.type === 'text' && b.text) parts.push(b.text);
     else if (b.type === 'tool_use' || b.type === 'server_tool_use') parts.push('⚙ ' + toolLabel(b.name, b.input));
   }
   if (!parts.length && typeof m.text === 'string' && m.text) parts.push(m.text);
-  if (role === 'user' && Array.isArray(m.attachments) && m.attachments.length) parts.push('📎 ' + m.attachments.map(x => x.file_name || 'file').join(', '));
-  if (role === 'user' && Array.isArray(m.files) && m.files.length) parts.push('📎 ' + m.files.map(x => x.file_name || 'file').join(', '));
-  return { role, text: parts.join('\n\n') };
+  const files = [...(m.files || []), ...(m.files_v2 || []), ...(m.attachments || [])];
+  const seen = new Set();
+  for (const f of files) {
+    if (!f || typeof f !== 'object') continue;
+    const key = f.file_uuid || f.uuid || f.id || f.file_name;
+    if (seen.has(key)) continue; seen.add(key);
+    if (isImageFile(f)) {
+      const urls = collectUrls(f).sort((a, b) => rankUrl(a) - rankUrl(b));
+      if (!imgCache.has(key) && urls.length) loadImage(key, urls);
+      const src = imgCache.get(key);
+      images.push({ name: f.file_name || 'image', src: src && src.startsWith('data:') ? src : null, failed: src === 'failed' || !urls.length });
+    } else otherFiles.push(f.file_name || 'file');
+  }
+  if (otherFiles.length) parts.push('📎 ' + otherFiles.join(', '));
+  return { role, text: parts.join('\n\n'), images };
 }
 async function loadConversation(id) {
   if (apiLoading) return;
@@ -182,7 +224,8 @@ async function loadConversation(id) {
     const data = await getJson(`/api/organizations/${orgId}/chat_conversations/${id}?tree=True&rendering_mode=messages&render_all_tools=true`);
     const msgs = findMessages(data);
     if (msgs && id === currentChatId()) {
-      apiMsgs = activeBranch(msgs, data.current_leaf_message_uuid).map(toEntry).filter(e => e.text);
+      apiMsgsRaw = activeBranch(msgs, data.current_leaf_message_uuid);
+      apiMsgs = apiMsgsRaw.map(toEntry).filter(e => e.text || e.images.length);
       apiFor = id; apiStamp = data.updated_at || chatUpdated.get(id) || null;
       // Drop the live copy only once the saved copy contains the latest turn.
       const domUser = [...domTranscript()].reverse().find(m => m.role === 'user');
@@ -197,7 +240,7 @@ async function loadConversation(id) {
 let wasBusyT = false, lastBusyPoll = 0;
 function transcript() {
   const id = currentChatId(), busy = isBusy();
-  if (id !== apiFor) { apiMsgs = null; apiFor = null; liveText = ''; if (id) loadConversation(id); }
+  if (id !== apiFor) { apiMsgs = null; apiMsgsRaw = null; apiFor = null; liveText = ''; if (id) loadConversation(id); }
   else if (id && !busy && !apiLoading && chatUpdated.get(id) && chatUpdated.get(id) !== apiStamp) loadConversation(id);
   if (wasBusyT && !busy && id) { setTimeout(() => loadConversation(id), 1200); setTimeout(() => loadConversation(id), 5000); } // reply finished: pull the final version
   if (busy && id && !apiLoading && Date.now() - lastBusyPoll > 10000) { lastBusyPoll = Date.now(); loadConversation(id); } // long tasks: show tool steps as they happen
@@ -206,6 +249,7 @@ function transcript() {
   const dom = domTranscript();
   let msgs;
   if (apiMsgs) {
+    if (lastTranscriptSig === '' && apiMsgsRaw) apiMsgs = apiMsgsRaw.map(toEntry).filter(e => e.text || e.images.length); // picks up images that just loaded
     msgs = apiMsgs.slice();
     // While Claude is replying (or until the saved copy catches up), show the live text from the page.
     const streamEl = q('[data-is-streaming="true"]');
@@ -213,22 +257,21 @@ function transcript() {
     if (busy) liveText = (streamEl && (messageMd(streamEl, 'claude') || streamEl.innerText.trim())) || domLast || liveText || '…';
     if (liveText) {
       const norm = t => (t || '').replace(/\s+/g, '');
-      const domUser = [...dom].reverse().find(m => m.role === 'user');
-      const lastUserIdx = msgs.map(m => m.role).lastIndexOf('user');
-      const apiHasTurn = lastUserIdx >= 0 && (!domUser || norm(msgs[lastUserIdx].text) === norm(domUser.text));
-      if (!apiHasTurn && domUser) msgs.push(domUser);
+      // Everything on the page after the last message the saved copy already has (e.g. several messages sent mid-reply).
+      const lastApiUser = [...msgs].reverse().find(m => m.role === 'user');
+      let idx = -1;
+      if (lastApiUser) for (let i = dom.length - 1; i >= 0; i--) if (dom[i].role === 'user' && norm(dom[i].text) === norm(lastApiUser.text)) { idx = i; break; }
+      const tail = idx >= 0 ? dom.slice(idx + 1) : dom.filter(m => m.role === 'user' && !msgs.some(a => a.role === 'user' && norm(a.text) === norm(m.text)));
+      msgs.push(...tail);
       const last = msgs[msgs.length - 1];
-      if (apiHasTurn && last && last.role === 'claude') {
-        // The saved copy already has part of this reply: keep whichever is further along.
-        if (liveText.length > last.text.length) msgs[msgs.length - 1] = { role: 'claude', text: liveText, live: busy };
-        else if (busy) msgs[msgs.length - 1] = { ...last, live: true };
-      } else msgs.push({ role: 'claude', text: liveText, live: busy });
+      if (last && last.role === 'claude') msgs[msgs.length - 1] = { ...last, text: liveText.length > last.text.length ? liveText : last.text, live: busy };
+      else msgs.push({ role: 'claude', text: liveText, live: busy });
     }
   } else msgs = dom;
 
   const loggedOut = /\/login|\/signup/.test(location.pathname) || (!!q('input[type="email"]') && !q('[contenteditable="true"]'));
   const attention = needsAttention();
-  const sig = location.pathname + '|' + loggedOut + '|' + attention + '|' + msgs.length + '|' + msgs.reduce((a, m) => a + m.text.length, 0);
+  const sig = location.pathname + '|' + loggedOut + '|' + attention + '|' + msgs.length + '|' + msgs.reduce((a, m) => a + m.text.length + (m.images || []).filter(i => i.src || i.failed).length * 7, 0);
   if (sig === lastTranscriptSig) return;
   lastTranscriptSig = sig;
   ipcRenderer.send('transcript', { url: location.pathname, msgs, loggedOut, attention });
@@ -283,3 +326,18 @@ setInterval(loadChats, 30000);
 ipcRenderer.on('refresh-chats', () => loadChats());
 let wasBusyForList = false;
 setInterval(() => { const b = isBusy(); if (wasBusyForList && !b) setTimeout(loadChats, 2500); wasBusyForList = b; }, 1000); // new titles appear after a reply
+
+// ---------- Chat actions from the sidebar ----------
+ipcRenderer.on('chat-action', async (_e, { req, id, action, value }) => {
+  let result = 'ok';
+  try {
+    await ensureOrg();
+    const url = `/api/organizations/${orgId}/chat_conversations/${id}`;
+    let r;
+    if (action === 'delete') r = await fetch(url, { method: 'DELETE', credentials: 'include' });
+    else r = await fetch(url, { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action === 'star' ? { is_starred: !!value } : { name: String(value).slice(0, 200) }) });
+    if (!r.ok) result = 'http ' + r.status;
+  } catch (err) { result = 'error'; }
+  ipcRenderer.send('chat-action-result', { req, result });
+  if (result === 'ok') { lastChatsSig = ''; loadChats(); if (action === 'delete' && currentChatId() === id) location.href = '/new'; }
+});
