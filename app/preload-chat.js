@@ -128,3 +128,41 @@ function transcript() {
   ipcRenderer.send('transcript', { url: location.pathname, msgs, loggedOut });
 }
 setInterval(transcript, 250);
+
+// ---------- Chat list for the sidebar (same list claude.ai's own sidebar shows) ----------
+let orgId = null, lastChatsSig = '';
+async function getJson(url) {
+  const r = await fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } });
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  return r.json();
+}
+async function loadChats() {
+  let chats = null;
+  try {
+    if (!orgId) {
+      const orgs = await getJson('/api/organizations');
+      const pick = orgs.find(o => (o.capabilities || []).includes('chat')) || orgs[0];
+      orgId = pick && pick.uuid;
+    }
+    if (orgId) {
+      const list = await getJson(`/api/organizations/${orgId}/chat_conversations?limit=200`);
+      chats = (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.uuid, name: c.name || '', updated: c.updated_at, starred: !!c.is_starred }));
+    }
+  } catch { orgId = null; }
+  if (!chats) {
+    // Fallback: read the links claude.ai has on the page.
+    const seen = new Set();
+    chats = qa('a[href^="/chat/"]').map(a => ({ id: a.getAttribute('href').split('/')[2], name: a.textContent.trim(), updated: null, starred: false }))
+      .filter(c => c.id && !seen.has(c.id) && seen.add(c.id));
+  }
+  const sig = chats.map(c => c.id + c.name + c.updated + c.starred).join('|');
+  if (sig === lastChatsSig) return;
+  lastChatsSig = sig;
+  ipcRenderer.send('chats', chats);
+}
+let lastPath = '';
+setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; setTimeout(loadChats, 1500); } }, 500);
+setInterval(loadChats, 30000);
+ipcRenderer.on('refresh-chats', () => loadChats());
+let wasBusyForList = false;
+setInterval(() => { const b = isBusy(); if (wasBusyForList && !b) setTimeout(loadChats, 2500); wasBusyForList = b; }, 1000); // new titles appear after a reply

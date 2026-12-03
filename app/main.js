@@ -217,9 +217,6 @@ function createWindow() {
   const keys = (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
-    if (input.control && !input.shift && !input.alt && ['1', '2', '3', '4'].includes(input.key)) {
-      win.webContents.send('mode-key', { 1: 'immersive', 2: 'split', 3: 'chat', 4: 'stage' }[input.key]); e.preventDefault();
-    }
   };
   chatView.webContents.on('before-input-event', keys);
   win.webContents.on('before-input-event', keys);
@@ -237,6 +234,12 @@ ipcMain.on('chat-bounds', (_e, b) => {
   if (Math.abs(chatView.webContents.getZoomFactor() - z) > 0.01) chatView.webContents.setZoomFactor(z);
 });
 ipcMain.on('transcript', (_e, t) => { if (win) win.webContents.send('transcript', t); });
+let lastChats = null;
+ipcMain.on('chats', (_e, c) => { lastChats = c; if (win) win.webContents.send('chats', c); });
+ipcMain.handle('get-chats', () => { if (chatView) chatView.webContents.send('refresh-chats'); return lastChats; });
+ipcMain.on('open-chat', (_e, id) => {
+  if (chatView && /^[0-9a-f-]{36}$/i.test(id || '')) chatView.webContents.loadURL('https://claude.ai/chat/' + id);
+});
 
 // Typing from the visuals: real keystrokes into claude.ai's own message box, then its own Send button.
 const sleep = ms => new Promise(r => setTimeout(r, ms));

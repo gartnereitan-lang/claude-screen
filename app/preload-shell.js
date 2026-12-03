@@ -19,5 +19,8 @@ contextBridge.exposeInMainWorld('shell', {
   applyUpdate: () => ipcRenderer.send('apply-update'),
   appVersion: () => ipcRenderer.invoke('app-version'),
   setDraft: d => ipcRenderer.send('draft', d),
+  onChats: fn => ipcRenderer.on('chats', (_e, c) => fn(c)),
+  getChats: () => ipcRenderer.invoke('get-chats'),
+  openChat: id => ipcRenderer.send('open-chat', id),
   reloadChat: () => ipcRenderer.send('chat-reload')
 });

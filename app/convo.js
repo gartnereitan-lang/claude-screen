@@ -61,8 +61,9 @@
 
   window.shell.onTranscript(t => {
     if (t.url !== lastUrl) { lastUrl = t.url; rendered.forEach(x => x.el.remove()); rendered = []; }
-    if (t.loggedOut && !wasLoggedOut && window.__getMode() === 'immersive') window.__setMode('split'); // sign in on the full page
-    if (!t.loggedOut && wasLoggedOut && window.__getMode() === 'split') window.__setMode('immersive');
+    if (t.loggedOut && !wasLoggedOut && window.__getView() === 'main') window.__setView('full'); // sign in on the full page
+    if (!t.loggedOut && wasLoggedOut && window.__getView() === 'full') window.__setView('main');
+    window.__onChatUrl && window.__onChatUrl(t.url);
     wasLoggedOut = t.loggedOut;
     render(t.msgs || []);
   });
@@ -98,8 +99,6 @@
   }
   prompt.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   sendBtn.onclick = send;
-  document.getElementById('newChat').onclick = () => { window.shell.newChat(); prompt.focus(); };
-  document.getElementById('openFull').onclick = () => window.__setMode('split');
   setTimeout(() => prompt.focus(), 600);
 })();
 
@@ -111,4 +110,62 @@
   document.body.appendChild(t);
   t.querySelector('button').onclick = () => window.shell.applyUpdate();
   window.shell.onUpdateReady(() => t.classList.add('on'));
+})();
+
+// ---------- Sidebar: previous chats ----------
+(() => {
+  const listEl = document.getElementById('chatList');
+  const search = document.getElementById('chatSearch');
+  const titleEl = document.getElementById('chatTitle');
+  let chats = null, currentId = null;
+
+  function groupOf(iso) {
+    if (!iso) return 'Recent';
+    const d = new Date(iso), now = new Date();
+    const day = 864e5, start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const t = d.getTime();
+    if (t >= start) return 'Today';
+    if (t >= start - day) return 'Yesterday';
+    if (t >= start - 7 * day) return 'Previous 7 days';
+    if (t >= start - 30 * day) return 'Previous 30 days';
+    return d.toLocaleString('en', { month: 'long', year: 'numeric' });
+  }
+
+  function render() {
+    if (!chats) return;
+    const q = search.value.trim().toLowerCase();
+    const shown = chats.filter(c => !q || (c.name || 'untitled').toLowerCase().includes(q));
+    listEl.innerHTML = '';
+    if (!shown.length) { listEl.innerHTML = '<div class="cl-note">' + (q ? 'No chats match.' : 'No chats yet.') + '</div>'; return; }
+    const starred = q ? [] : shown.filter(c => c.starred);
+    const rest = q ? shown : shown.filter(c => !c.starred);
+    let group = null;
+    const add = (c, g) => {
+      if (g !== group) { group = g; const h = document.createElement('div'); h.className = 'cl-group'; h.textContent = g; listEl.appendChild(h); }
+      const b = document.createElement('button');
+      b.className = 'cl-item' + (c.id === currentId ? ' on' : '');
+      b.title = c.name || 'Untitled';
+      if (c.starred) { const s = document.createElement('span'); s.className = 'star'; s.textContent = '★'; b.appendChild(s); }
+      b.appendChild(document.createTextNode(c.name || 'Untitled'));
+      b.onclick = () => { currentId = c.id; render(); window.shell.openChat(c.id); document.getElementById('prompt').focus(); };
+      listEl.appendChild(b);
+    };
+    starred.forEach(c => add(c, 'Starred'));
+    rest.forEach(c => add(c, groupOf(c.updated)));
+    updateTitle();
+  }
+  function updateTitle() {
+    const c = chats && chats.find(x => x.id === currentId);
+    titleEl.textContent = currentId ? ((c && c.name) || 'Untitled') : 'New chat';
+  }
+
+  window.__onChatUrl = url => {
+    const m = /\/chat\/([0-9a-f-]{36})/i.exec(url || '');
+    const id = m ? m[1] : null;
+    if (id !== currentId) { currentId = id; render(); updateTitle(); }
+  };
+  window.shell.onChats(c => { chats = c || []; render(); });
+  window.shell.getChats().then(c => { if (c) { chats = c; render(); } });
+  search.addEventListener('input', render);
+  document.getElementById('newChatBtn').onclick = () => { currentId = null; render(); updateTitle(); window.shell.newChat(); document.getElementById('prompt').focus(); };
 })();

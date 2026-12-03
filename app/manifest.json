@@ -1,9 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "files": [
     {
       "path": "convo.js",
-      "sha256": "df2bc8767c356a7cb3d9d5c849c024851674288e969cedfef7662b7dbbd9450f"
+      "sha256": "af47d0ed904fb5f86d65c355668b02f2b454df6e7faf4c2ca4c6133bc3adc6d3"
     },
     {
       "path": "icon.ico",
@@ -15,7 +15,7 @@
     },
     {
       "path": "main.js",
-      "sha256": "51e9d9bcf7dbdd4b5e34c97c4beaf6971c5d27ab1b55a6814d9c8a56edeb6b34"
+      "sha256": "8b50bd3d3c87aa6bd4abdb43bfdcf503c09c62f513fe9053f72986237fa41215"
     },
     {
       "path": "preload-auth.js",
@@ -23,19 +23,19 @@
     },
     {
       "path": "preload-chat.js",
-      "sha256": "c2e95ab91a6e9b9f58d4e091f4d907133881b546b2563985b2a999d066c9f482"
+      "sha256": "3f6f25072aafae267bc4992cdf789ea30cb5b2dd2b5180366244dba35ca895a4"
     },
     {
       "path": "preload-shell.js",
-      "sha256": "fd01b8c287496ea7b8ed94aed0453a3c3c79e81599a119c32df763bbcf2457c7"
+      "sha256": "68918502b41a45912627f0d8621cf1f7cee4ad10902196f84588e60841af57ae"
     },
     {
       "path": "shell.html",
-      "sha256": "710aee30abeb558d424d70a740fad4a9c11821aade21ac8919aae35af3dcdf97"
+      "sha256": "ae38de3685831759fa0aa60bd670208c49809d8b06b8e08331a3e3f6a066a0cb"
     },
     {
       "path": "visuals.js",
-      "sha256": "b171c10ac9d0038983aa80bf64e281987ed7b9e8e8e25290719120ba4becc6ae"
+      "sha256": "99f0fbb12f33d9d0ea05c98690db9df9a208c2e02076a3722a38ffc3f74809e3"
     }
   ]
 }
