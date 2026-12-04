@@ -41,5 +41,15 @@ contextBridge.exposeInMainWorld('shell', {
   setCss: css => ipcRenderer.invoke('set-css', css),
   viewVisible: on => ipcRenderer.send('view-visible', on),
   onPageColors: fn => ipcRenderer.on('page-colors', (_e, c) => fn(c)),
-  reloadChat: () => ipcRenderer.send('chat-reload')
+  reloadChat: () => ipcRenderer.send('chat-reload'),
+  // v8: Claude Screen's own interface
+  onPageState: fn => ipcRenderer.on('page-state', (_e, s) => fn(s)),
+  onSse: fn => ipcRenderer.on('engine-sse', (_e, x) => fn(x)),
+  send: m => ipcRenderer.invoke('send', m),
+  nav: p => ipcRenderer.invoke('nav', p),
+  showReal: (on, p) => ipcRenderer.send('show-real', on, p),
+  onRealShown: fn => ipcRenderer.on('real-shown', (_e, on) => fn(on)),
+  onCss: fn => ipcRenderer.on('css', (_e, c) => fn(c)),
+  titlebar: c => ipcRenderer.send('titlebar', c),
+  openExternal: u => ipcRenderer.send('open-external', u)
 });

@@ -1,0 +1,81 @@
+/* ============================================================
+   Claude Screen — THEME
+   Every colour, font and size the interface uses lives here.
+   Change a value and the whole app follows.
+   (Your own extra CSS from "Customize look…" is applied after this.)
+   ============================================================ */
+
+@font-face { font-family: "CS Sans"; src: url(font-sans.woff2) format("woff2"); font-weight: 100 900; font-display: block; }
+@font-face { font-family: "CS Serif"; src: url(font-serif.woff2) format("woff2"); font-weight: 200 900; font-style: normal; font-display: block; }
+@font-face { font-family: "CS Serif"; src: url(font-serif-italic.woff2) format("woff2"); font-weight: 200 900; font-style: italic; font-display: block; }
+
+:root {
+  /* Fonts */
+  --font-ui: "CS Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-reply: "CS Serif", Georgia, "Times New Roman", serif;   /* Claude's replies + greeting */
+  --font-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+
+  /* Sizes */
+  --sidebar-w: 288px;
+  --header-h: 44px;
+  --column-w: 736px;          /* conversation column */
+  --composer-w: 768px;
+  --home-composer-w: 656px;
+  --text-ui: 15px;
+  --text-reply: 16.5px;
+  --lh-reply: 1.32;
+  --text-user: 15.5px;
+  --text-small: 13px;
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 18px;
+
+  /* Colours (light) */
+  --bg: #ffffff;
+  --sidebar-bg: #fafafa;
+  --surface: #ffffff;          /* menus, composer, cards */
+  --surface-2: #f5f5f4;        /* subtle fills */
+  --user-bubble: #f4f3f2;
+  --hover: #efefee;
+  --active: #e8e8e7;
+  --border: #e6e6e4;
+  --border-strong: #d6d5d2;
+  --text: #141413;
+  --text-2: #4d4c48;
+  --text-3: #7c7b76;
+  --text-4: #a3a29d;
+  --accent: #d97757;           /* Claude orange */
+  --accent-strong: #c6613f;
+  --link: #2c6ecb;
+  --warn: #e0a42e;
+  --ok: #3aa55d;
+  --danger: #c64545;
+  --avatar: #d24b3e;
+  --code-bg: #f6f6f4;
+  --code-border: #e9e8e5;
+  --shadow-menu: 0 6px 24px rgba(20, 20, 19, .10), 0 1px 3px rgba(20, 20, 19, .06);
+  --shadow-composer: 0 2px 10px rgba(20, 20, 19, .05);
+  --scrollbar: #d9d8d4;
+}
+
+:root[data-theme="dark"] {
+  --bg: #262624;
+  --sidebar-bg: #1f1e1d;
+  --surface: #30302e;
+  --surface-2: #2b2b29;
+  --user-bubble: #141413;
+  --hover: #353532;
+  --active: #3d3d3a;
+  --border: #3e3e3a;
+  --border-strong: #4a4945;
+  --text: #faf9f5;
+  --text-2: #c9c7c0;
+  --text-3: #9b9a94;
+  --text-4: #75746f;
+  --link: #7aa7ef;
+  --code-bg: #1f1e1d;
+  --code-border: #3a3936;
+  --shadow-menu: 0 6px 24px rgba(0, 0, 0, .45);
+  --shadow-composer: 0 2px 10px rgba(0, 0, 0, .25);
+  --scrollbar: #4a4945;
+}

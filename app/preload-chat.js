@@ -1,306 +1,66 @@
-// Runs inside claude.ai. Watches the page and reports what Claude is doing: idle / listening / thinking / talking.
-const { ipcRenderer } = require('electron');
+// Runs inside the hidden claude.ai page — the "engine" behind Claude Screen's own interface.
+// It reports what the page is doing, streams Claude's replies out, and does things in the page on request.
+const { ipcRenderer, webFrame } = require('electron');
 let testMode = false;
-
-let codeGrow = 0, lastCodeLen = 0;
-let lastLen = 0, lastGrowth = 0, lastKey = 0, lastSent = '', lastMsgEl = null, totalChars = 0;
 
 function q(sel, root = document) { try { return root.querySelector(sel); } catch { return null; } }
 function qa(sel, root = document) { try { return [...root.querySelectorAll(sel)]; } catch { return []; } }
-
 function isBusy() {
   if (q('[data-is-streaming="true"]')) return true;
-  const stop = qa('button[aria-label]').find(b => /stop/i.test(b.getAttribute('aria-label')) && b.offsetParent);
-  return !!stop;
+  return !!qa('button[aria-label]').find(b => /^stop/i.test(b.getAttribute('aria-label')) && b.offsetParent);
 }
-
-function lastAssistant() {
-  const streaming = qa('[data-is-streaming]');
-  if (streaming.length) return streaming[streaming.length - 1];
-  const r = qa('.font-claude-response, .font-claude-message, [data-testid*="assistant"]');
-  return r[r.length - 1] || null;
-}
-
-// Walks the reply's text nodes (cheap, no layout). Code blocks and the thinking block are left out.
-function responseText(el) {
-  if (!el) return { text: '', inCode: false };
-  const scope = qa('.standard-markdown, .progressive-markdown', el).filter(p => !p.closest('[class*="thinking" i], details'));
-  const roots = scope.length ? scope.filter(p => !scope.some(o => o !== p && o.contains(p))) : [el];
-  let out = '', lastBlock = null, lastNodeInCode = false;
-  for (const root of roots) {
-    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = tw.nextNode())) {
-      if (!n.nodeValue.trim()) continue;
-      const par = n.parentElement;
-      if (!par) continue;
-      if (par.closest('pre, [class*="code-block" i]')) { lastNodeInCode = true; continue; }
-      if (par.closest('button, [class*="thinking" i]')) continue;
-      lastNodeInCode = false;
-      const block = par.closest('p, li, h1, h2, h3, h4, h5, h6, blockquote, td, th') || root;
-      if (lastBlock && block !== lastBlock) out += '\n';
-      lastBlock = block;
-      out += n.nodeValue;
-    }
-    lastBlock = null; out += '\n';
-  }
-  return { text: out.trim(), inCode: lastNodeInCode };
-}
-
-function tick() {
-  const now = performance.now();
-  const busy = isBusy();
-  const el = lastAssistant();
-  if (el !== lastMsgEl) { lastMsgEl = el; lastLen = 0; lastCodeLen = 0; }
-  const { text, inCode } = responseText(el);
-  let delta = 0;
-  if (text.length > lastLen) { delta = text.length - lastLen; lastGrowth = now; totalChars += delta; }
-  lastLen = text.length;
-  const codeLen = el ? qa('pre', el).reduce((a, p) => a + p.textContent.length, 0) : 0;
-  if (codeLen > lastCodeLen) { delta += Math.min(40, codeLen - lastCodeLen); codeGrow = now; }
-  lastCodeLen = codeLen;
-
-  let state = 'idle';
-  if (busy) state = ((now - lastGrowth < 700 && text.length > 0) || now - codeGrow < 700) ? 'talking' : 'thinking';
-  else if (now - lastKey < 1500) state = 'listening';
-
-  const payload = { state, delta, busy, draft: !!(typeof composerText === 'function' && composerText().trim()) };
-  const sig = state + '|' + delta + '|' + payload.draft;
-  if (sig !== lastSent || delta) { lastSent = sig; ipcRenderer.send('claude-state', payload); }
-}
-
-window.addEventListener('keydown', e => {
-  const t = e.target;
-  if (t && (t.isContentEditable || /INPUT|TEXTAREA/.test(t.tagName))) {
-    lastKey = performance.now();
-    ipcRenderer.send('claude-state', { state: 'listening', key: true, delta: 0, text: '' });
-  }
-}, true);
-
-setInterval(tick, 90);
-
-// ---------- Full conversation, for the in-visuals chat ----------
-const USER_SEL = '[data-testid="user-message"], .font-user-message';
-const CLAUDE_SEL = '.font-claude-response, .font-claude-message';
-const mdCache = new WeakMap();
-
-function blockMd(root) {
-  const lines = [];
-  (function walk(n) {
-    for (const c of n.children) {
-      const t = c.tagName;
-      if (t === 'BUTTON' || t === 'SVG' || t === 'svg' || c.matches('[class*="thinking" i]')) continue;
-      if (t === 'PRE') { const code = c.querySelector('code') || c; lines.push('```\n' + code.textContent.replace(/\n$/, '') + '\n```'); }
-      else if (/^H[1-6]$/.test(t)) lines.push('## ' + c.textContent.trim());
-      else if (t === 'LI') lines.push('• ' + c.textContent.trim());
-      else if (t === 'P' || t === 'BLOCKQUOTE') lines.push(c.textContent.trim());
-      else if (t === 'TABLE') lines.push([...c.querySelectorAll('tr')].map(r => [...r.children].map(x => x.textContent.trim()).join(' | ')).join('\n'));
-      else if (t === 'UL' || t === 'OL' || t === 'DIV' || t === 'SECTION' || t === 'ARTICLE') walk(c);
-      else if (c.textContent.trim()) lines.push(c.textContent.trim());
-    }
-  })(root);
-  return lines.filter(Boolean).join('\n\n');
-}
-
-function messageMd(el, role) {
-  const len = el.textContent.length;
-  const hit = mdCache.get(el);
-  if (hit && hit.len === len) return hit.md;
-  let md;
-  if (role === 'user') md = el.innerText.trim();
-  else {
-    const parts = qa('.standard-markdown, .progressive-markdown', el).filter(p => !p.closest('[class*="thinking" i], details'));
-    const roots = parts.filter(p => !parts.some(o => o !== p && o.contains(p)));
-    md = roots.length ? roots.map(blockMd).join('\n\n') : blockMd(el) || el.innerText.trim();
-  }
-  mdCache.set(el, { len, md });
-  return md;
-}
-
-let lastTranscriptSig = '';
-function domTranscript() {
-  const all = qa(USER_SEL + ', ' + CLAUDE_SEL);
-  const els = all.filter(el => !all.some(o => o !== el && el.contains(o))); // innermost only
-  return els.map(el => { const role = el.matches(USER_SEL) ? 'user' : 'claude'; return { role, text: messageMd(el, role) }; });
-}
-
-// ---- Full history (with tool steps) from claude.ai's own conversation data ----
-let apiMsgsRaw = null, apiMsgs = null, apiFor = null, apiStamp = null, apiLoading = false, liveText = '';
-const chatUpdated = new Map(); // chat id -> updated_at, from the sidebar list
 const currentChatId = () => { const m = /\/chat\/([0-9a-f-]{36})/i.exec(location.pathname); return m ? m[1] : null; };
+const chatUpdated = new Map();
 
-function findMessages(o, depth = 0) {
-  if (!o || typeof o !== 'object' || depth > 5) return null;
-  if (Array.isArray(o.chat_messages)) return o.chat_messages;
-  if (Array.isArray(o)) {
-    if (o.length && o.every(m => m && typeof m === 'object' && 'sender' in m)) return o;
-    for (const x of o) { const r = findMessages(x, depth + 1); if (r) return r; }
-    return null;
-  }
-  for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === 'object') { const r = findMessages(v, depth + 1); if (r) return r; } }
-  return null;
+// Text of the reply being written right now (used when no stream is visible to us).
+function liveMarkdown() {
+  const el = [...qa('[data-is-streaming="true"]')].pop();
+  if (!el) return '';
+  const parts = qa('.standard-markdown, .progressive-markdown', el).filter(p => !p.closest('[class*="thinking" i], details'));
+  const roots = parts.filter(p => !parts.some(o => o !== p && o.contains(p)));
+  const walk = root => { const out = []; (function w(n) { for (const c of n.children) { const t = c.tagName;
+    if (t === 'BUTTON' || /svg/i.test(t)) continue;
+    if (t === 'PRE') out.push('```\n' + (c.querySelector('code') || c).textContent.replace(/\n$/, '') + '\n```');
+    else if (/^H[1-6]$/.test(t)) out.push('#'.repeat(+t[1]) + ' ' + c.textContent.trim());
+    else if (t === 'UL' || t === 'OL') [...c.children].forEach((li, i) => out.push((t === 'OL' ? (i + 1) + '. ' : '- ') + li.textContent.trim()));
+    else if (t === 'P' || t === 'BLOCKQUOTE') out.push(c.textContent.trim());
+    else if (t === 'DIV' || t === 'SECTION') w(c);
+    else if (c.textContent.trim()) out.push(c.textContent.trim()); } })(root); return out.join('\n\n'); };
+  return (roots.length ? roots.map(walk).join('\n\n') : el.innerText).trim();
 }
-function activeBranch(msgs, leaf) {
-  const byId = new Map(msgs.map(m => [m.uuid, m]));
-  if (leaf && byId.has(leaf)) {
-    const chain = [], seen = new Set();
-    for (let m = byId.get(leaf); m && !seen.has(m.uuid); m = byId.get(m.parent_message_uuid)) { seen.add(m.uuid); chain.push(m); }
-    return chain.reverse();
-  }
-  return msgs.slice().sort((x, y) => (x.index ?? 0) - (y.index ?? 0));
-}
-function short(v, n = 70) { v = String(v == null ? '' : v).replace(/\s+/g, ' ').trim(); return v.length > n ? v.slice(0, n - 1) + '…' : v; }
-function toolLabel(name, input) {
-  const raw = String(name || 'tool');
-  const n = raw.replace(/^mcp__/, '').replace(/__/g, ' › ').replace(/_/g, ' ');
-  const i = input && typeof input === 'object' ? input : {};
-  const hint = i.query || i.url || i.command || i.path || i.file_path || i.description || i.text || i.action || '';
-  if (/web_search/i.test(raw)) return 'Searched the web: ' + short(hint);
-  if (/web_fetch/i.test(raw)) return 'Read page: ' + short(hint);
-  if (/claude-in-chrome|Claude_Browser/i.test(raw)) return 'Browser › ' + n.split(' › ').pop() + (hint ? ': ' + short(hint) : '');
-  if (/computer/i.test(raw)) return 'Computer › ' + n.split(' › ').pop() + (hint ? ': ' + short(hint) : '');
-  if (/^bash$|device_bash/i.test(raw)) return 'Ran a command' + (hint ? ': ' + short(hint) : '');
-  return n + (hint ? ': ' + short(hint) : '');
-}
-// Attached images: fetched here (same site as claude.ai, so your login applies) and passed on as data URLs.
-const imgCache = new Map(); // key -> data URL | 'pending' | 'failed'
-function collectUrls(o, out = [], depth = 0) {
-  if (!o || typeof o !== 'object' || depth > 3) return out;
-  for (const [k, v] of Object.entries(o)) {
-    if (typeof v === 'string' && /url/i.test(k) && /^(\/|https:\/\/([a-z0-9-]+\.)*claude\.ai\/)/.test(v)) out.push({ k, v });
-    else if (v && typeof v === 'object') collectUrls(v, out, depth + 1);
-  }
-  return out;
-}
-function rankUrl(u) { return /preview/i.test(u.k + u.v) ? 0 : /thumb/i.test(u.k + u.v) ? 1 : 2; }
-async function loadImage(key, urls) {
-  imgCache.set(key, 'pending');
-  for (const u of urls) {
+
+// ---------- Stream tap: copies claude.ai's own reply stream (it keeps working untouched) ----------
+const TAP = `(() => { if (window.__csTap) return; window.__csTap = 1;
+  const of = window.fetch;
+  window.fetch = async function (input, init) {
+    const res = await of.apply(this, arguments);
     try {
-      const r = await fetch(u.v, { credentials: 'include' });
-      const type = r.headers.get('content-type') || '';
-      if (!r.ok || !/^image\//.test(type)) continue;
-      const blob = await r.blob();
-      const data = await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(blob); });
-      if (data) { imgCache.set(key, data); lastTranscriptSig = ''; return; }
+      const url = typeof input === 'string' ? input : (input && input.url) || '';
+      const ct = res.headers.get('content-type') || '';
+      if (/\\/api\\//.test(url) && /event-stream/.test(ct) && res.body) {
+        const m = /chat_conversations\\/([0-9a-f-]{36})/.exec(url);
+        const conv = m ? m[1] : null;
+        const [a, b] = res.body.tee();
+        (async () => { const rd = b.getReader(), dec = new TextDecoder(); let buf = '';
+          window.postMessage({ __cs: 'sse-open', conv }, '*');
+          for (;;) { const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true }).replace(/\\r/g, '');
+            let i; while ((i = buf.indexOf('\\n\\n')) >= 0) { const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+              const data = chunk.split('\\n').filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('\\n');
+              if (data) { try { window.postMessage({ __cs: 'sse', conv, ev: JSON.parse(data) }, '*'); } catch {} } } }
+          window.postMessage({ __cs: 'sse-close', conv }, '*'); })().catch(() => window.postMessage({ __cs: 'sse-close', conv }, '*'));
+        return new Response(a, { status: res.status, statusText: res.statusText, headers: res.headers });
+      }
     } catch {}
-  }
-  imgCache.set(key, 'failed'); lastTranscriptSig = '';
-}
-function isImageFile(f) {
-  const kind = String(f.file_kind || f.kind || f.file_type || '');
-  return /image/i.test(kind) || /\.(png|jpe?g|gif|webp|bmp)$/i.test(f.file_name || f.name || '');
-}
-
-function toEntry(m) {
-  const role = /human|user/i.test(m.sender || '') ? 'user' : 'claude';
-  const parts = [], images = [], otherFiles = [];
-  const pendingCards = new Map(); // tool_use id -> index in parts
-  for (const b of Array.isArray(m.content) ? m.content : []) {
-    if (!b || typeof b !== 'object') continue;
-    if (b.type === 'text' && b.text) parts.push(b.text);
-    else if (b.type === 'tool_use' || b.type === 'server_tool_use') {
-      const name = String(b.name || ''), inp = b.input || {};
-      if (/SendUserFile|present_files/i.test(name) && Array.isArray(inp.files)) {
-        for (const f of inp.files) parts.push('⟦file⟧' + String(f).split(/[\\/]/).pop());
-      } else if (/claude-artifacts__(publish|create_from_type|edit_version)|^Artifact$/i.test(name)) {
-        pendingCards.set(b.id, parts.length);
-        parts.push('⟦artifact⟧' + (inp.title || inp.label || 'Artifact') + '|');
-      } else parts.push('⚙ ' + toolLabel(name, inp));
-    } else if (b.type === 'tool_result' && pendingCards.has(b.tool_use_id)) {
-      const txt = JSON.stringify(b.content || '');
-      const url = (txt.match(/https:\/\/claude\.ai\/[^\s"'\\)<>]+/) || [])[0];
-      const t = (txt.match(/"title\\?"\s*:\s*\\?"([^"\\]+)/) || [])[1];
-      const idx = pendingCards.get(b.tool_use_id);
-      const cur = parts[idx].slice('⟦artifact⟧'.length).split('|')[0];
-      parts[idx] = '⟦artifact⟧' + (t && cur === 'Artifact' ? t : cur) + '|' + (url || '');
-    }
-  }
-  if (!parts.length && typeof m.text === 'string' && m.text) parts.push(m.text);
-  const files = [...(m.files || []), ...(m.files_v2 || []), ...(m.attachments || [])];
-  const seen = new Set();
-  for (const f of files) {
-    if (!f || typeof f !== 'object') continue;
-    const key = f.file_uuid || f.uuid || f.id || f.file_name;
-    if (seen.has(key)) continue; seen.add(key);
-    if (isImageFile(f)) {
-      const urls = collectUrls(f).sort((a, b) => rankUrl(a) - rankUrl(b));
-      if (!imgCache.has(key) && urls.length) loadImage(key, urls);
-      const src = imgCache.get(key);
-      images.push({ name: f.file_name || 'image', src: src && src.startsWith('data:') ? src : null, failed: src === 'failed' || !urls.length });
-    } else otherFiles.push(f.file_name || 'file');
-  }
-  if (otherFiles.length) parts.push('📎 ' + otherFiles.join(', '));
-  return { role, text: parts.join('\n\n'), images };
-}
-async function loadConversation(id) {
-  if (apiLoading) return;
-  apiLoading = true;
-  try {
-    await ensureOrg();
-    const data = await getJson(`/api/organizations/${orgId}/chat_conversations/${id}?tree=True&rendering_mode=messages&render_all_tools=true`);
-    const msgs = findMessages(data);
-    if (msgs && id === currentChatId()) {
-      apiMsgsRaw = activeBranch(msgs, data.current_leaf_message_uuid);
-      apiMsgs = apiMsgsRaw.map(toEntry).filter(e => e.text || e.images.length);
-      apiFor = id; apiStamp = data.updated_at || chatUpdated.get(id) || null;
-      // Drop the live copy only once the saved copy contains the latest turn.
-      const domUser = [...domTranscript()].reverse().find(m => m.role === 'user');
-      const n = t => (t || '').replace(/\s+/g, '');
-      if (!isBusy() && (!domUser || apiMsgs.some(m => m.role === 'user' && n(m.text) === n(domUser.text)))) liveText = '';
-      lastTranscriptSig = '';
-    }
-  } catch { /* fall back to reading the page */ }
-  apiLoading = false;
-}
-
-let wasBusyT = false, lastBusyPoll = 0;
-function transcript() {
-  const id = currentChatId(), busy = isBusy();
-  if (id !== apiFor) { apiMsgs = null; apiMsgsRaw = null; apiFor = null; liveText = ''; if (id) loadConversation(id); }
-  else if (id && !busy && !apiLoading && chatUpdated.get(id) && chatUpdated.get(id) !== apiStamp) loadConversation(id);
-  if (wasBusyT && !busy && id) { setTimeout(() => loadConversation(id), 1200); setTimeout(() => loadConversation(id), 5000); } // reply finished: pull the final version
-  if (busy && id && !apiLoading && Date.now() - lastBusyPoll > 10000) { lastBusyPoll = Date.now(); loadConversation(id); } // long tasks: show tool steps as they happen
-  wasBusyT = busy;
-
-  const dom = domTranscript();
-  let msgs;
-  if (apiMsgs) {
-    if (lastTranscriptSig === '' && apiMsgsRaw) apiMsgs = apiMsgsRaw.map(toEntry).filter(e => e.text || e.images.length); // picks up images that just loaded
-    msgs = apiMsgs.slice();
-    // While Claude is replying (or until the saved copy catches up), show the live text from the page.
-    const streamEl = q('[data-is-streaming="true"]');
-    const domLast = dom.length && dom[dom.length - 1].role === 'claude' ? dom[dom.length - 1].text : '';
-    if (busy) liveText = (streamEl && (messageMd(streamEl, 'claude') || streamEl.innerText.trim())) || domLast || liveText || '…';
-    if (liveText) {
-      const norm = t => (t || '').replace(/\s+/g, '');
-      // Everything on the page after the last message the saved copy already has (e.g. several messages sent mid-reply).
-      const lastApiUser = [...msgs].reverse().find(m => m.role === 'user');
-      let idx = -1;
-      if (lastApiUser) for (let i = dom.length - 1; i >= 0; i--) if (dom[i].role === 'user' && norm(dom[i].text) === norm(lastApiUser.text)) { idx = i; break; }
-      const tail = idx >= 0 ? dom.slice(idx + 1) : dom.filter(m => m.role === 'user' && !msgs.some(a => a.role === 'user' && norm(a.text) === norm(m.text)));
-      msgs.push(...tail);
-      const last = msgs[msgs.length - 1];
-      if (last && last.role === 'claude') msgs[msgs.length - 1] = { ...last, text: liveText.length > last.text.length ? liveText : last.text, live: busy };
-      else msgs.push({ role: 'claude', text: liveText, live: busy });
-    }
-  } else msgs = dom;
-
-  const loggedOut = /\/login|\/signup/.test(location.pathname) || (!!q('input[type="email"]') && !q('[contenteditable="true"]'));
-  const attention = needsAttention();
-  const sig = location.pathname + '|' + loggedOut + '|' + attention + '|' + modelLabel() + '|' + permLabel() + '|' + composerText() + '|' + isDictating() + '|' + msgs.length + '|' + msgs.reduce((a, m) => a + m.text.length + (m.images || []).filter(i => i.src || i.failed).length * 7, 0);
-  if (sig === lastTranscriptSig) return;
-  lastTranscriptSig = sig;
-  ipcRenderer.send('transcript', { url: location.pathname, msgs, loggedOut, attention, model: modelLabel(), perm: permLabel(), composer: composerText(), dictating: isDictating() });
-}
-
-// Approval prompts, questions and other cards only claude.ai can show.
-function needsAttention() {
-  const btn = qa('button').find(b => b.offsetParent && /^(allow|always allow|allow once|allow for this chat|deny|don.t allow|approve|reject|submit|skip)\b/i.test(b.textContent.trim()));
-  const dlg = qa('[role="dialog"], [role="alertdialog"]').find(d => d.offsetParent && d.textContent.trim().length > 0);
-  return !!(btn || dlg);
-}
-// (v6) the real claude.ai page is shown, so the conversation is no longer mirrored
+    return res;
+  };
+})();`;
+try { webFrame.executeJavaScript(TAP); } catch {}
+window.addEventListener('DOMContentLoaded', () => { try { webFrame.executeJavaScript(TAP); } catch {} });
+window.addEventListener('message', e => {
+  const d = e.data;
+  if (!d || e.source !== window || typeof d.__cs !== 'string') return;
+  ipcRenderer.send('engine-sse', { kind: d.__cs, conv: d.conv || currentChatId(), ev: d.ev });
+});
 
 // ---------- Chat list for the sidebar (same list claude.ai's own sidebar shows) ----------
 let orgId = null, lastChatsSig = '';
@@ -324,17 +84,17 @@ async function loadChats() {
     await ensureOrg();
     if (orgId) {
       const list = await getJson(`/api/organizations/${orgId}/chat_conversations?limit=200`);
-      chats = (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.uuid, name: c.name || '', updated: c.updated_at, starred: !!c.is_starred, project: c.project ? { id: c.project.uuid, name: c.project.name } : null }));
+      chats = (Array.isArray(list) ? list : list.data || []).map(c => ({ id: c.uuid, name: c.name || '', updated: c.updated_at, starred: !!c.is_starred, project: c.project ? { id: c.project.uuid, name: c.project.name } : null, model: c.model || '', effort: (c.settings && c.settings.effort_level) || '', live: c.live_status === 'running', needsInput: !!c.needs_input, scheduled: !!(c.scheduled_task || c.is_scheduled) }));
     }
   } catch { orgId = null; }
   if (!chats) {
     // Fallback: read the links claude.ai has on the page.
     const seen = new Set();
-    chats = qa('a[href^="/chat/"]').map(a => ({ id: a.getAttribute('href').split('/')[2], name: a.textContent.trim(), updated: null, starred: false }))
+    chats = qa('a[href^="/chat/"]').map(a => ({ id: a.getAttribute('href').split('/')[2], name: a.textContent.trim(), updated: null, starred: false, project: null }))
       .filter(c => c.id && !seen.has(c.id) && seen.add(c.id));
   }
   chats.forEach(c => { if (c.updated) chatUpdated.set(c.id, c.updated); });
-  const sig = chats.map(c => c.id + c.name + c.updated + c.starred).join('|');
+  const sig = chats.map(c => c.id + c.name + c.updated + c.starred + c.live + c.needsInput).join('|');
   if (sig === lastChatsSig) return;
   lastChatsSig = sig;
   ipcRenderer.send('chats', chats);
@@ -394,8 +154,8 @@ const bridge = {
     return res;
   },
   async account() {
-    const out = { name: '', plan: '' };
-    try { const a = await getJson('/api/account'); out.name = a.display_name || a.full_name || a.name || (a.email_address || '').split('@')[0]; } catch {}
+    const out = { name: '', plan: '', email: '' };
+    try { const a = await getJson('/api/account'); out.name = a.display_name || a.full_name || a.name || (a.email_address || '').split('@')[0]; out.email = a.email_address || a.email || ''; } catch {}
     try { const orgs = await getJson('/api/organizations'); const o = orgs.find(x => (x.capabilities || []).includes('chat')) || orgs[0]; const caps = (o && o.capabilities) || []; out.plan = caps.includes('claude_max') ? 'Max' : caps.includes('claude_pro') ? 'Pro' : caps.includes('raven') ? 'Team' : 'Free'; } catch {}
     return out;
   },
@@ -489,6 +249,92 @@ const bridge = {
     return 'ok';
   }
 };
+
+// ---------- v8: data and actions for Claude Screen's own interface ----------
+Object.assign(bridge, {
+  async conversation(id) {
+    await ensureOrg();
+    return getJson(`/api/organizations/${orgId}/chat_conversations/${id}?tree=True&rendering_mode=messages&render_all_tools=true`);
+  },
+  async chats() { lastChatsSig = ''; await loadChats(); return 'ok'; },
+  async project(id) {
+    await ensureOrg();
+    const p = await getJson(`/api/organizations/${orgId}/projects/${id}`);
+    return { id: p.uuid, name: p.name, desc: p.description || '', instructions: p.prompt_template || '', starred: !!p.is_starred };
+  },
+  // Pictures from claude.ai (attachments, previews) as data URLs, fetched with your login.
+  async fileData(url) {
+    if (!/^(\/|https:\/\/([a-z0-9-]+\.)*claude\.ai\/)/.test(url || '')) return null;
+    const r = await fetch(url, { credentials: 'include' });
+    const type = r.headers.get('content-type') || '';
+    if (!r.ok || !/^image\//.test(type)) return null;
+    const blob = await r.blob();
+    return await new Promise(res => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(blob); });
+  },
+  // Soft navigation: use claude.ai's own link when it has one (no reload), otherwise load the page.
+  async nav(path) {
+    if (typeof path !== 'string' || !path.startsWith('/')) return 'bad';
+    if (location.pathname === path) return 'here';
+    const a = qa('a[href]').find(x => x.getAttribute('href') === path);
+    if (a) { press(a); await sleepP(400); if (location.pathname === path) return 'ok'; }
+    location.href = path; return 'loading';
+  },
+  // Approval cards / questions claude.ai shows in the conversation.
+  attention() {
+    const btns = qa('button').filter(b => visible(b) && /^(allow|always allow|allow once|allow for this chat|deny|don.t allow|approve|reject|submit|skip|continue|yes|no)\b/i.test(b.textContent.trim()));
+    if (!btns.length) return null;
+    const box = btns[0].closest('[role="dialog"], [role="alertdialog"], [data-testid], section, form') || btns[0].parentElement.parentElement;
+    let text = '';
+    if (box) {
+      const lines = []; let lastBlock = null;
+      const tw = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n;
+      while ((n = tw.nextNode())) {
+        const par = n.parentElement; if (!par || par.closest('button') || !n.nodeValue.trim()) continue;
+        const blk = par.closest('p, li, h1, h2, h3, h4, pre, label, div');
+        if (blk !== lastBlock) { lines.push(''); lastBlock = blk; }
+        lines[lines.length - 1] += n.nodeValue;
+      }
+      text = lines.map(t => t.trim()).filter(Boolean).join('\n');
+    }
+    return { text: text.slice(0, 1500), buttons: btns.map(b => b.textContent.trim()) };
+  },
+  attentionClick(i) {
+    const btns = qa('button').filter(b => visible(b) && /^(allow|always allow|allow once|allow for this chat|deny|don.t allow|approve|reject|submit|skip|continue|yes|no)\b/i.test(b.textContent.trim()));
+    if (!btns[i]) return 'gone';
+    press(btns[i]); return 'ok';
+  },
+  attachments() {
+    const ed = composerEl(); const box = ed && (ed.closest('fieldset') || ed.parentElement && ed.parentElement.parentElement && ed.parentElement.parentElement.parentElement);
+    if (!box) return [];
+    return qa('[data-testid*="file" i], [data-testid*="attachment" i]', box).map(el => el.innerText.split('\n')[0].trim()).filter(Boolean);
+  },
+  async removeAttachments() {
+    const ed = composerEl(); const box = ed && ed.closest('fieldset');
+    for (const b of qa('button[aria-label]', box || document).filter(b => /^remove/i.test(b.getAttribute('aria-label')))) { press(b); await sleepP(80); }
+    return 'ok';
+  }
+});
+
+// Page state, sent whenever it changes.
+let lastStateSig = '';
+setInterval(() => {
+  const busy = isBusy();
+  const st = {
+    path: location.pathname, busy,
+    model: modelLabel(), perm: permLabel(), dictating: isDictating(), composer: isDictating() ? composerText() : null,
+    attention: !!bridge.attention(), live: busy ? liveMarkdown() : '',
+    loggedOut: /\/login|\/signup|\/logout/.test(location.pathname) || (!!q('input[type="email"]') && !composerEl()),
+    hasComposer: !!composerEl()
+  };
+  const sig = JSON.stringify(st);
+  if (sig !== lastStateSig) { lastStateSig = sig; ipcRenderer.send('page-state', st); }
+}, 250);
+let wasBusyL = false;
+setInterval(() => { const b = isBusy(); if (b !== wasBusyL || !b) { wasBusyL = b; } }, 1000);
+// Keep the chat list fresh (new chats, titles, running / needs-input dots).
+setTimeout(() => loadChats(), 1500);
+setInterval(() => loadChats(), 15000);
+
 ipcRenderer.on('cv-req', async (_e, { req, method, args }) => {
   let result;
   try { result = bridge[method] ? await bridge[method](...(args || [])) : { error: 'no-method' }; }

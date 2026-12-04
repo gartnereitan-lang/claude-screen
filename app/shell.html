@@ -1,37 +1,30 @@
 <!DOCTYPE html>
-<html>
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
-<title>Claude</title>
-<link rel="stylesheet" href="style.css">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; img-src * data: blob: file:; font-src 'self' file: data:; connect-src 'none'">
+<title>Claude Screen</title>
+<link rel="stylesheet" href="ui-theme.css">
+<link rel="stylesheet" href="ui-app.css">
 </head>
 <body>
-<header id="bar">
-  <button id="menuBtn" title="Claude Screen menu (usage, queue, extensions, customize)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
-  <span id="appName">Claude</span>
-  <span id="upd" hidden>Update ready · <button id="updBtn">Restart</button></span>
-</header>
-
-<div id="extModal" class="modal" hidden>
-  <div class="box">
-    <div class="mhead"><h3>Extensions</h3><button class="x" data-close>✕</button></div>
-    <p class="muted">Loaded from your Chrome profile. Changes apply after a restart.</p>
-    <div id="extList">Loading…</div>
-    <details id="others"><summary>Other Chrome extensions (not loaded)</summary><div id="otherList"></div></details>
-    <div class="row"><button class="btn" id="resync">Re-copy logins from Chrome</button><button class="btn" id="restartBtn">Restart app</button></div>
-    <div id="ver" class="muted small"></div>
-  </div>
+<!-- Claude Screen's own interface. Layout: sidebar | main (top bar + page). Each part is built by its ui-*.js file. -->
+<div id="app">
+  <aside id="sidebar"></aside>
+  <main id="main">
+    <header id="topbar" class="drag"></header>
+    <section id="page"></section>
+  </main>
 </div>
-
-<div id="cssModal" class="modal" hidden>
-  <div class="box">
-    <div class="mhead"><h3>Customize look</h3><button class="x" data-close>✕</button></div>
-    <p class="muted">CSS applied on top of claude.ai. Leave empty for the exact original. Ask Claude for changes and they'll arrive with an update, or write your own here.</p>
-    <textarea id="cssBox" spellcheck="false" placeholder="/* example: bigger chat text */&#10;.font-claude-response { font-size: 18px !important; }"></textarea>
-    <div class="row"><button class="btn primary" id="cssSave">Apply</button><button class="btn" id="cssClear">Reset to original</button></div>
-  </div>
-</div>
-<script src="shell.js"></script>
+<div id="layer"></div>
+<script src="ui-icons.js"></script>
+<script src="vendor-marked.js"></script>
+<script src="vendor-hljs.js"></script>
+<script src="ui-md.js"></script>
+<script src="ui-core.js"></script>
+<script src="ui-sidebar.js"></script>
+<script src="ui-composer.js"></script>
+<script src="ui-chat.js"></script>
+<script src="ui-pages.js"></script>
 </body>
 </html>

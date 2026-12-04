@@ -1,6 +1,18 @@
 {
-  "version": 7,
+  "version": 8,
   "files": [
+    {
+      "path": "font-sans.woff2",
+      "sha256": "3100e775e8616cd2611beecfa23a4263d7037586789b43f035236a2e6fbd4c62"
+    },
+    {
+      "path": "font-serif-italic.woff2",
+      "sha256": "b4f56ddc9873487f1c9a3ad5bbce31982fe89b951f57e4604f62b4c8a540fb19"
+    },
+    {
+      "path": "font-serif.woff2",
+      "sha256": "382475f38242c52d42a3e5ff8dc69b5d73f10d0d21e4550b5fe232984688779a"
+    },
     {
       "path": "icon.ico",
       "sha256": "70158c6ac58e008ce586d24c66fb82fa18616314d304d525e7d74d1ffcf94969"
@@ -11,7 +23,7 @@
     },
     {
       "path": "main.js",
-      "sha256": "e1c6a6012fa2758772545966f54215df219a0fa2814e9a1a258ab93d2c976019"
+      "sha256": "891d75681066f9b9b70fa7ffe4a37bedea62cdfa84fa931978957aa293202b79"
     },
     {
       "path": "preload-auth.js",
@@ -19,23 +31,59 @@
     },
     {
       "path": "preload-chat.js",
-      "sha256": "3150424645e906a61fac92986fa337b85a5f99b5fab2f0b4c6001c03a2fb6d40"
+      "sha256": "125535e1d5f696361b0166558bbd39158228a4ef402034dbb13b79a58e540a31"
     },
     {
       "path": "preload-shell.js",
-      "sha256": "077c8dddee808393c8491f21f093eec1c7e22b60ed914276c8eab46d140bb2ab"
+      "sha256": "b91985ee05639a89d25fb120f0a6dc558f1be39d65168de8741af0f103cc7bac"
     },
     {
       "path": "shell.html",
-      "sha256": "25be726055fb591259dc93c82cff17cc26b96d4c2e72028b6bc76cd680fa8cc2"
+      "sha256": "891bbe8e4fd0fe4f8ba1edd75ebe2d9ba9c12b79324844f789fb4062c2e0aa51"
     },
     {
-      "path": "shell.js",
-      "sha256": "02b7cd7db3c7ef22294d29ebec5e8b10d8ee8a82819e3a122c23c806d43b6c64"
+      "path": "ui-app.css",
+      "sha256": "5c53c3a9cba6bb4c8a351e6484fc083a41c1b7aa3a855864bbe0431a5ebb1e43"
     },
     {
-      "path": "style.css",
-      "sha256": "bf0b67441f15a9f263a2ce6067f50b538d7067541f9538e33cc0ca926c5864c6"
+      "path": "ui-chat.js",
+      "sha256": "020f07ecfad108573b1289ccf691fd5de3d2440b590e7847ce449889346535bd"
+    },
+    {
+      "path": "ui-composer.js",
+      "sha256": "f811f2209f5ac0b96190203d43e8e524d1820fe1ce6d1eab2ceb4b4c8f2e29e2"
+    },
+    {
+      "path": "ui-core.js",
+      "sha256": "2a0b16c86562f0b7aa975a9b9298acf4f475dd49572291cf865f9a2ea452a5ee"
+    },
+    {
+      "path": "ui-icons.js",
+      "sha256": "c9200b71e7574ea7ab42915d3654b9a18c3135068072ff432b0fe34fb6f609ab"
+    },
+    {
+      "path": "ui-md.js",
+      "sha256": "4bbf88de579d6ff37f234e3cc3d3770ef0ac3174e8b7f2259f1055002382ff66"
+    },
+    {
+      "path": "ui-pages.js",
+      "sha256": "1854aa344dfce56b1ab7bf04a714aa057428b676038034cd135c9611ed3f64ca"
+    },
+    {
+      "path": "ui-sidebar.js",
+      "sha256": "ab57c7e2a65dfb55dd03c9ca4846b4875a3a1091ac19f09ca10e0fb158734503"
+    },
+    {
+      "path": "ui-theme.css",
+      "sha256": "4c5edd2fd5a65bf0bcde4f02e839561562ba8fd403150aa563c392a34e2fb30b"
+    },
+    {
+      "path": "vendor-hljs.js",
+      "sha256": "6109209ad0ce471b574fbe1e4ff4d9760ca92749647209e2c0cbee21d5869b96"
+    },
+    {
+      "path": "vendor-marked.js",
+      "sha256": "72b24ee29ccf105b99a87e0b3c81d2276ed234b2d3d72810390a36ee599507ff"
     }
   ]
 }

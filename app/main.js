@@ -1,4 +1,5 @@
-// Claude Screen — claude.ai in a custom visual shell, with your Chrome earning extensions loaded.
+// Claude Screen — its own claude.ai-style interface (shell.html + ui-*.js/css), driven by a hidden real claude.ai page,
+// with your Chrome extensions loaded.
 const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, Menu, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -13,6 +14,7 @@ app.setAppUserModelId('Eitan.ClaudeScreen');
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
 
+let BASE = 'https://claude.ai';
 const USER = app.getPath('userData');
 const CFG_FILE = path.join(USER, 'config.json');
 const EXT_CACHE = path.join(USER, 'ext-cache');
@@ -171,22 +173,25 @@ function openAuthWindow(url) {
   w.loadURL(url, { userAgent: FIREFOX_UA });
 }
 
-// ---------- Layout: the real claude.ai under a slim title bar ----------
-const BAR = 36;
-let viewHidden = false;
+// ---------- Layout ----------
+// The window shows Claude Screen's own interface. The real claude.ai page runs hidden just off the window's edge
+// (full size, so it keeps working normally) and only slides in when you ask for it ("Open in claude.ai").
+const BAR = 44;        // height of the window-controls strip on the right
+const REAL_TOP = 40;   // the "Back to Claude Screen" strip above the real page
+let realShown = false;
 function layoutView() {
   if (!win || !chatView) return;
   const [w, h] = win.getContentSize();
-  const top = win.isFullScreen() ? 0 : BAR;
-  chatView.setVisible(!viewHidden);
-  chatView.setBounds({ x: 0, y: top, width: w, height: Math.max(1, h - top) });
+  chatView.setVisible(true);
+  if (realShown) chatView.setBounds({ x: 0, y: REAL_TOP, width: w, height: Math.max(1, h - REAL_TOP) });
+  else chatView.setBounds({ x: -(w + 400), y: 0, width: Math.max(900, w), height: Math.max(600, h) });
 }
-let cssKey = null;
-async function applyCustomCss() {
-  if (!chatView) return;
-  try { if (cssKey) await chatView.webContents.removeInsertedCSS(cssKey); } catch {}
-  cssKey = null;
-  if (cfg.customCss && cfg.customCss.trim()) { try { cssKey = await chatView.webContents.insertCSS(cfg.customCss); } catch {} }
+function showReal(on, p) {
+  realShown = !!on;
+  if (p && chatView) chatView.webContents.loadURL(/^https?:/.test(p) ? p : BASE + p);
+  layoutView();
+  if (win) win.webContents.send('real-shown', realShown);
+  if (realShown && chatView) chatView.webContents.focus(); else if (win) win.webContents.focus();
 }
 
 // ---------- Windows ----------
@@ -194,10 +199,10 @@ function createWindow() {
   const wb = cfg.bounds || {};
   win = new BrowserWindow({
     width: wb.width || 1500, height: wb.height || 900, x: wb.x, y: wb.y, minWidth: 900, minHeight: 600,
-    backgroundColor: '#faf9f5', title: 'Claude Screen',
+    backgroundColor: '#ffffff', title: 'Claude Screen',
     icon: path.join(__dirname, 'icon.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#faf9f5', symbolColor: '#3d3d3a', height: 36 },
+    titleBarOverlay: { color: '#ffffff', symbolColor: '#3d3d3a', height: BAR },
     webPreferences: { preload: path.join(__dirname, 'preload-shell.js'), contextIsolation: true, sandbox: false }
   });
   if (cfg.maximized) win.maximize();
@@ -212,13 +217,12 @@ function createWindow() {
   chatView = new WebContentsView({
     webPreferences: { preload: path.join(__dirname, 'preload-chat.js'), contextIsolation: true, sandbox: false, session: session.defaultSession, backgroundThrottling: false }
   });
-  chatView.setBackgroundColor('#faf9f5');
+  chatView.setBackgroundColor('#ffffff');
   win.contentView.addChildView(chatView);
   layoutView();
   for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore']) win.on(ev, () => setTimeout(layoutView, 0));
-  // Your own look adjustments (Customize look…), applied on top of the real claude.ai page.
-  chatView.webContents.on('dom-ready', applyCustomCss);
-  chatView.webContents.loadURL(/^https:\/\/claude\.ai\/(chat|project)\//.test(cfg.lastUrl || '') ? cfg.lastUrl : 'https://claude.ai/new');
+  chatView.webContents.loadURL(/^https:\/\/claude\.ai\/(chat|project)\//.test(cfg.lastUrl || '') && !process.env.CS_BASE ? cfg.lastUrl : BASE + '/new');
+  chatView.webContents.on('dom-ready', () => setTimeout(resendPending, 300));
   chatView.webContents.setWindowOpenHandler(({ url }) => {
     if (isAuthUrl(url) || url === 'about:blank') {
       // Only ever one sign-in window.
@@ -256,27 +260,35 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
-ipcMain.on('chat-bounds', (_e, b) => {
-  if (!chatView || !b) return;
-  if (b.hidden || b.offscreen) {
-    // Kept alive and full-size, just off the edge of the window, so claude.ai keeps running normally.
-    chatView.setVisible(true);
-    chatView.setBounds({ x: -6000, y: 0, width: 1200, height: 860 });
-    if (Math.abs(chatView.webContents.getZoomFactor() - 1) > 0.01) chatView.webContents.setZoomFactor(1);
-    return;
-  }
-  chatView.setVisible(true);
-  chatView.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.max(1, Math.round(b.w)), height: Math.max(1, Math.round(b.h)) });
-  const z = b.zoom || 1;
-  if (Math.abs(chatView.webContents.getZoomFactor() - z) > 0.01) chatView.webContents.setZoomFactor(z);
-});
 ipcMain.on('transcript', (_e, t) => { if (win) win.webContents.send('transcript', t); });
 let lastChats = null;
 ipcMain.on('chats', (_e, c) => { lastChats = c; if (win) win.webContents.send('chats', c); });
 ipcMain.handle('get-chats', () => { if (chatView) chatView.webContents.send('refresh-chats'); return lastChats; });
-ipcMain.on('open-chat', (_e, id) => {
-  if (chatView && /^[0-9a-f-]{36}$/i.test(id || '')) chatView.webContents.loadURL('https://claude.ai/chat/' + id);
+ipcMain.on('open-chat', (_e, id) => { if (/^[0-9a-f-]{36}$/i.test(id || '')) engineNav('/chat/' + id); });
+ipcMain.on('page-state', (_e, st) => { pageState = st; claudeBusy = !!st.busy; if (win) win.webContents.send('page-state', st); });
+ipcMain.on('engine-sse', (_e, x) => { if (win) win.webContents.send('engine-sse', x); });
+let pageState = {};
+// Move the hidden page to a chat / project / new chat, and wait until it's ready to take a message.
+async function engineNav(p) {
+  if (!chatView) return 'no-view';
+  const r = await cv('nav', p);
+  if (r === 'here') return 'ok';
+  const t = Date.now();
+  while (Date.now() - t < 20000) {
+    await sleep(250);
+    if (pageState.path === p && pageState.hasComposer) { await sleep(600); return 'ok'; }
+  }
+  return 'timeout';
+}
+ipcMain.handle('nav', (_e, p) => typeof p === 'string' && p.startsWith('/') ? engineNav(p) : 'bad');
+// Send a message: put the hidden page on the right chat first, then type it into claude.ai's own box.
+ipcMain.handle('send', async (_e, m) => {
+  if (!m || !m.text || !m.text.trim()) return 'empty';
+  const want = m.chatId ? '/chat/' + m.chatId : m.projectId ? '/project/' + m.projectId : '/new';
+  if (pageState.path !== want) { const r = await engineNav(want); if (r !== 'ok') return 'nav-' + r; }
+  return sendPrompt(m.text);
 });
+ipcMain.on('show-real', (_e, on, p) => showReal(on, p));
 
 // Typing from the visuals: real keystrokes into claude.ai's own message box, then its own Send button.
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -337,15 +349,14 @@ ipcMain.handle('attach-files', async (_e, files) => {
   finally { if (attachedHere) try { dbg.detach(); } catch {} }
 });
 ipcMain.on('theme', (_e, t) => { try { if (win && t && t.color) { win.setTitleBarOverlay({ color: t.color, symbolColor: t.symbolColor, height: 48 }); win.setBackgroundColor(t.color); } } catch {} });
-ipcMain.on('view-visible', (_e, on) => { viewHidden = !on; layoutView(); if (on && chatView) chatView.webContents.focus(); });
+
 ipcMain.on('page-colors', (_e, c) => {
   // Match the title bar to claude.ai's current light/dark background.
   if (!win || !c || !c.bg) return;
-  try { win.setTitleBarOverlay({ color: c.bg, symbolColor: c.fg || '#3d3d3a', height: BAR }); win.setBackgroundColor(c.bg); } catch {}
   win.webContents.send('page-colors', c);
 });
 ipcMain.handle('get-css', () => cfg.customCss || '');
-ipcMain.handle('set-css', async (_e, css) => { cfg.customCss = String(css || ''); saveCfg(); await applyCustomCss(); return 'ok'; });
+ipcMain.handle('set-css', async (_e, css) => { cfg.customCss = String(css || ''); saveCfg(); if (win) win.webContents.send('css', cfg.customCss); return 'ok'; });
 ipcMain.on('app-menu', (_e, pos) => {
   const q = cfg.queue || [];
   const u = usageState || {};
@@ -377,23 +388,33 @@ ipcMain.on('app-menu', (_e, pos) => {
   ];
   Menu.buildFromTemplate(tpl).popup({ window: win, x: pos && pos.x, y: pos && pos.y });
 });
+ipcMain.on('open-external', (_e, u) => { if (/^https?:\/\//i.test(u || '')) shell.openExternal(u); });
 ipcMain.on('copy-text', (_e, t) => clipboard.writeText(String(t || '')));
 // Generic bridge: the app asks the claude.ai page to do something and waits for the answer.
 let cvSeq = 0;
-const cvWaiters = new Map();
+const cvWaiters = new Map(); // req -> { resolve, method, args }
 function cv(method, ...args) {
   return new Promise(resolve => {
     if (!chatView) return resolve({ error: 'no-view' });
     const req = ++cvSeq;
-    cvWaiters.set(req, resolve);
+    cvWaiters.set(req, { resolve, method, args });
     chatView.webContents.send('cv-req', { req, method, args });
-    setTimeout(() => { if (cvWaiters.has(req)) { cvWaiters.delete(req); resolve({ error: 'timeout' }); } }, 20000);
+    setTimeout(() => { if (cvWaiters.has(req)) { cvWaiters.delete(req); resolve({ error: 'timeout' }); } }, 25000);
   });
 }
+// If the page reloads while a request is waiting, ask the fresh page again (reads only; actions aren't repeated).
+const SAFE_REPEAT = new Set(['conversation', 'chats', 'projects', 'project', 'account', 'usage', 'fileData', 'attention', 'attachments']);
+function resendPending() {
+  for (const [req, w] of cvWaiters) {
+    if (SAFE_REPEAT.has(w.method)) chatView.webContents.send('cv-req', { req, method: w.method, args: w.args });
+    else { cvWaiters.delete(req); w.resolve({ error: 'page-reloaded' }); }
+  }
+}
 ipcMain.handle('cv', (_e, method, args) => cv(method, ...(args || [])));
-ipcMain.on('cv-res', (_e, { req, result }) => { const w = cvWaiters.get(req); if (w) { cvWaiters.delete(req); w(result); } });
+ipcMain.on('cv-res', (_e, { req, result }) => { const w = cvWaiters.get(req); if (w) { cvWaiters.delete(req); w.resolve(result); } });
 ipcMain.handle('chat-action', (_e, id, action, value) => /^[0-9a-f-]{36}$/i.test(id || '') && ['star', 'rename', 'delete'].includes(action) ? cv('chatAction', id, action, value) : 'bad');
-ipcMain.on('go', (_e, p) => { if (chatView && typeof p === 'string' && p.startsWith('/')) chatView.webContents.loadURL('https://claude.ai' + p); });
+ipcMain.on('go', (_e, p) => { if (chatView && typeof p === 'string' && p.startsWith('/')) chatView.webContents.loadURL(BASE + p); });
+ipcMain.on('titlebar', (_e, c) => { try { if (win && c && c.color) win.setTitleBarOverlay({ color: c.color, symbolColor: c.symbol || '#3d3d3a', height: BAR }); } catch {} });
 
 // ---------- Queue: messages written while usage is used up, sent automatically once it resets ----------
 cfg.queue = Array.isArray(cfg.queue) ? cfg.queue : [];
@@ -415,12 +436,8 @@ async function processQueue(force) {
     if (u && !u.error) { usageState = u; if (win) win.webContents.send('usage', u); }
     if (!u || u.error || u.limited || claudeBusy) return;
     const item = cfg.queue[0];
-    const want = item.chatId ? 'https://claude.ai/chat/' + item.chatId : item.projectId ? 'https://claude.ai/project/' + item.projectId : 'https://claude.ai/new';
-    if (!chatView.webContents.getURL().startsWith(want)) {
-      chatView.webContents.loadURL(want);
-      await new Promise(r => chatView.webContents.once('did-finish-load', r));
-      await sleep(4000);
-    }
+    const want = item.chatId ? '/chat/' + item.chatId : item.projectId ? '/project/' + item.projectId : '/new';
+    if (pageState.path !== want && (await engineNav(want)) !== 'ok') return;
     const r = await sendPrompt(item.text);
     if (r === 'ok') { cfg.queue.shift(); pushQueue(); if (win) win.webContents.send('queue-sent', item); }
   } catch {} finally { queueBusy = false; }
@@ -431,9 +448,9 @@ ipcMain.handle('stop-reply', () => chatView && chatView.webContents.executeJavaS
   const b = [...document.querySelectorAll('button[aria-label]')].find(b => /stop/i.test(b.getAttribute('aria-label')));
   if (b) b.click(); return !!b;
 })()`).catch(() => false));
-ipcMain.on('new-chat', () => chatView && chatView.webContents.loadURL('https://claude.ai/new'));
+ipcMain.on('new-chat', () => engineNav('/new'));
 let claudeBusy = false, hasDraft = false;
-ipcMain.on('claude-state', (_e, s) => { if (!s.key) { claudeBusy = !!s.busy; hasDraft = !!s.draft; } if (win) win.webContents.send('claude-state', s); });
+
 ipcMain.on('draft', (_e, d) => { hasDraft = !!d; });
 function saveSession() {
   try { if (chatView) cfg.lastUrl = chatView.webContents.getURL(); } catch {}
