@@ -1,5 +1,5 @@
 {
-  "version": 6,
+  "version": 7,
   "files": [
     {
       "path": "icon.ico",
@@ -11,7 +11,7 @@
     },
     {
       "path": "main.js",
-      "sha256": "500d9bb48676b481ff9979a611c9631fea8fcf82a028638b176f8e9bf5b75ca9"
+      "sha256": "e1c6a6012fa2758772545966f54215df219a0fa2814e9a1a258ab93d2c976019"
     },
     {
       "path": "preload-auth.js",

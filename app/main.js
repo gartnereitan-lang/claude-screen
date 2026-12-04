@@ -212,8 +212,7 @@ function createWindow() {
   chatView = new WebContentsView({
     webPreferences: { preload: path.join(__dirname, 'preload-chat.js'), contextIsolation: true, sandbox: false, session: session.defaultSession, backgroundThrottling: false }
   });
-  if (chatView.setBorderRadius) chatView.setBorderRadius(16);
-  chatView.setBackgroundColor('#1f1e1d');
+  chatView.setBackgroundColor('#faf9f5');
   win.contentView.addChildView(chatView);
   layoutView();
   for (const ev of ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore']) win.on(ev, () => setTimeout(layoutView, 0));
