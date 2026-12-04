@@ -64,8 +64,8 @@ function tick() {
   if (busy) state = ((now - lastGrowth < 700 && text.length > 0) || now - codeGrow < 700) ? 'talking' : 'thinking';
   else if (now - lastKey < 1500) state = 'listening';
 
-  const payload = { state, delta, text: text.slice(-700), fullLen: text.length, inCode: busy && inCode, busy };
-  const sig = state + '|' + delta + '|' + payload.text.length;
+  const payload = { state, delta, busy, draft: !!(typeof composerText === 'function' && composerText().trim()) };
+  const sig = state + '|' + delta + '|' + payload.draft;
   if (sig !== lastSent || delta) { lastSent = sig; ipcRenderer.send('claude-state', payload); }
 }
 
@@ -300,7 +300,7 @@ function needsAttention() {
   const dlg = qa('[role="dialog"], [role="alertdialog"]').find(d => d.offsetParent && d.textContent.trim().length > 0);
   return !!(btn || dlg);
 }
-setInterval(transcript, 250);
+// (v6) the real claude.ai page is shown, so the conversation is no longer mirrored
 
 // ---------- Chat list for the sidebar (same list claude.ai's own sidebar shows) ----------
 let orgId = null, lastChatsSig = '';
@@ -340,11 +340,10 @@ async function loadChats() {
   ipcRenderer.send('chats', chats);
 }
 let lastPath = '';
-setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; setTimeout(loadChats, 1500); } }, 500);
-setInterval(loadChats, 30000);
+
 ipcRenderer.on('refresh-chats', () => loadChats());
 let wasBusyForList = false;
-setInterval(() => { const b = isBusy(); if (wasBusyForList && !b) setTimeout(loadChats, 2500); wasBusyForList = b; }, 1000); // new titles appear after a reply
+
 
 // ---------- Bridge: everything the app asks claude.ai to do ----------
 const sleepP = ms => new Promise(r => setTimeout(r, ms));
@@ -390,7 +389,9 @@ const bridge = {
     if (!limits.length) for (const [k, v] of [['session', u.five_hour], ['weekly', u.seven_day]]) if (v) limits.push({ kind: k, group: k, percent: v.utilization, resets: v.resets_at });
     const over = limits.filter(l => l.percent >= 100);
     const locked = [u.five_hour, u.seven_day].some(v => v && v.locked_reason);
-    return { limited: over.length > 0 || locked, resetsAt: over.map(l => l.resets).sort().pop() || null, limits };
+    const res = { limited: over.length > 0 || locked, resetsAt: over.map(l => l.resets).sort().pop() || null, limits };
+    usageNow = res; renderQueueUi();
+    return res;
   },
   async account() {
     const out = { name: '', plan: '' };
@@ -494,3 +495,84 @@ ipcRenderer.on('cv-req', async (_e, { req, method, args }) => {
   catch (err) { result = { error: String(err && err.message || err) }; }
   ipcRenderer.send('cv-res', { req, result });
 });
+
+// ---------- v6: things added on top of the real claude.ai page ----------
+let usageNow = { limited: false, resetsAt: null }, queueNow = [];
+const onClaude = () => /(^|\.)claude\.ai$/.test(location.hostname) || testMode;
+
+// Title bar follows claude.ai's light / dark colours.
+let lastColors = '';
+setInterval(() => {
+  if (!document.body) return;
+  const cs = getComputedStyle(document.body);
+  let bg = cs.backgroundColor;
+  if (!bg || bg === 'rgba(0, 0, 0, 0)') bg = getComputedStyle(document.documentElement).backgroundColor;
+  const toHex = c => { const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(c || ''); return m ? '#' + [m[1], m[2], m[3]].map(x => (+x).toString(16).padStart(2, '0')).join('') : null; };
+  const hex = toHex(bg); if (!hex) return;
+  const lum = parseInt(hex.slice(1, 3), 16) * .299 + parseInt(hex.slice(3, 5), 16) * .587 + parseInt(hex.slice(5, 7), 16) * .114;
+  const sig = hex;
+  if (sig !== lastColors) { lastColors = sig; ipcRenderer.send('page-colors', { bg: hex, fg: lum > 140 ? '#3d3d3a' : '#e8e6df', dark: lum <= 140 }); }
+}, 1500);
+
+// When usage is used up: Enter / Send puts the message in the queue instead; it sends itself after the reset.
+function chatPath() { const c = /\/chat\/([0-9a-f-]{36})/i.exec(location.pathname), p = /\/project\/([0-9a-f-]{36})/i.exec(location.pathname); return { chatId: c ? c[1] : null, projectId: p ? p[1] : null }; }
+async function queueFromComposer() {
+  const text = composerText();
+  if (!text.trim()) return;
+  queueNow = await ipcRenderer.invoke('queue-add', { text, ...chatPath() });
+  bridge.clearComposer();
+  renderQueueUi(true);
+}
+document.addEventListener('keydown', e => {
+  if (!usageNow.limited || !onClaude()) return;
+  const ed = composerEl();
+  if (!ed || !ed.contains(e.target)) return;
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); e.stopImmediatePropagation(); queueFromComposer(); }
+}, true);
+document.addEventListener('click', e => {
+  if (!usageNow.limited || !onClaude()) return;
+  const b = e.target.closest && e.target.closest('button[aria-label]');
+  if (b && /^send/i.test(b.getAttribute('aria-label'))) { e.preventDefault(); e.stopImmediatePropagation(); queueFromComposer(); }
+}, true);
+ipcRenderer.on('queue', (_e, q) => { queueNow = q || []; renderQueueUi(); });
+ipcRenderer.invoke('queue-list').then(q => { queueNow = q || []; renderQueueUi(); }).catch(() => {});
+setTimeout(() => bridge.usage().catch(() => {}), 3000);
+setInterval(() => bridge.usage().catch(() => {}), 60000);
+
+function fmtT(iso) { if (!iso) return 'soon'; const d = new Date(iso), same = d.toDateString() === new Date().toDateString(); return (same ? '' : d.toLocaleDateString('en', { weekday: 'short' }) + ' ') + d.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }); }
+function renderQueueUi(flash) {
+  if (!document.body || !onClaude()) return;
+  let box = document.getElementById('cs-queue');
+  const here = queueNow.filter(q => { const p = chatPath(); return (q.chatId || null) === p.chatId && (q.chatId || (q.projectId || null) === p.projectId); });
+  if (!usageNow.limited && !here.length) { if (box) box.remove(); return; }
+  if (!box) {
+    box = document.createElement('div'); box.id = 'cs-queue';
+    const st = document.createElement('style'); st.textContent = `
+      #cs-queue { position: fixed; left: 50%; transform: translateX(-50%); bottom: 132px; z-index: 2147483000; width: min(720px, calc(100% - 48px)); font: 13px/1.45 system-ui, "Segoe UI", sans-serif; color: inherit; pointer-events: none; }
+      #cs-queue .cs-card { pointer-events: auto; background: color-mix(in srgb, Canvas 92%, #d97757); border: 1px solid color-mix(in srgb, Canvas 70%, #d97757); border-radius: 12px; padding: 9px 12px; box-shadow: 0 4px 18px rgba(0,0,0,.08); }
+      #cs-queue .cs-row { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; }
+      #cs-queue .cs-row span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+      #cs-queue button { background: none; border: 0; color: #c6613f; cursor: pointer; font: inherit; padding: 0; }
+      #cs-queue.flash .cs-card { animation: csflash .6s; } @keyframes csflash { 30% { transform: scale(1.02); } }`;
+    box.appendChild(st);
+    document.body.appendChild(box);
+  }
+  const card = box.querySelector('.cs-card') || box.appendChild(document.createElement('div'));
+  card.className = 'cs-card';
+  card.innerHTML = '';
+  const head = document.createElement('div');
+  head.textContent = usageNow.limited
+    ? `Usage limit reached. Messages you send now are queued and sent automatically at ${fmtT(usageNow.resetsAt)}.`
+    : `Sending queued messages…`;
+  card.appendChild(head);
+  here.forEach(q => {
+    const r = document.createElement('div'); r.className = 'cs-row';
+    const t = document.createElement('span'); t.textContent = '🕓 ' + q.text;
+    const c = document.createElement('button'); c.textContent = 'Cancel';
+    c.onclick = async () => { queueNow = await ipcRenderer.invoke('queue-remove', q.id); renderQueueUi(); };
+    r.append(t, c); card.appendChild(r);
+  });
+  if (flash) { box.classList.remove('flash'); void box.offsetWidth; box.classList.add('flash'); }
+}
+let lastQPath = '';
+setInterval(() => { if (location.pathname !== lastQPath) { lastQPath = location.pathname; renderQueueUi(); } }, 700);

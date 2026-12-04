@@ -35,5 +35,11 @@ contextBridge.exposeInMainWorld('shell', {
   onQueue: fn => ipcRenderer.on('queue', (_e, q) => fn(q)),
   onQueueSent: fn => ipcRenderer.on('queue-sent', (_e, it) => fn(it)),
   setTheme: t => ipcRenderer.send('theme', t),
+  appMenu: pos => ipcRenderer.send('app-menu', pos),
+  onOpen: fn => ipcRenderer.on('open', (_e, what) => fn(what)),
+  getCss: () => ipcRenderer.invoke('get-css'),
+  setCss: css => ipcRenderer.invoke('set-css', css),
+  viewVisible: on => ipcRenderer.send('view-visible', on),
+  onPageColors: fn => ipcRenderer.on('page-colors', (_e, c) => fn(c)),
   reloadChat: () => ipcRenderer.send('chat-reload')
 });

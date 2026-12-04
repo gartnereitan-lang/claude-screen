@@ -2,105 +2,36 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:">
-<title>Claude Screen</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+<title>Claude</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-theme="light">
-<canvas id="bg"></canvas>
-<div id="app">
-  <aside id="side">
-    <div class="side-head">
-      <button class="icon" id="collapseBtn" title="Hide sidebar"></button>
-      <span class="brand">Claude</span>
-    </div>
-    <nav id="nav">
-      <button class="nav" id="navNew"><span class="ic" data-i="plus"></span>New chat</button>
-      <button class="nav" id="navSearch"><span class="ic" data-i="search"></span>Search<kbd>Ctrl K</kbd></button>
-      <button class="nav" id="navProjects"><span class="ic" data-i="folder"></span>Projects</button>
-      <button class="nav" data-claude="Artifacts"><span class="ic" data-i="artifact"></span>Artifacts</button>
-      <button class="nav" data-claude="Scheduled"><span class="ic" data-i="clock"></span>Scheduled</button>
-      <button class="nav" data-claude="Plugins"><span class="ic" data-i="plug"></span>Plugins</button>
-    </nav>
-    <div id="lists"><div class="note">Loading chats…</div></div>
-    <button id="account"><span class="avatar" id="avatar">·</span><span class="who" id="who">…</span><span class="plan" id="plan"></span><span class="ic small" data-i="chev"></span></button>
-  </aside>
+<body>
+<header id="bar">
+  <button id="menuBtn" title="Claude Screen menu (usage, queue, extensions, customize)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <span id="appName">Claude</span>
+  <span id="upd" hidden>Update ready · <button id="updBtn">Restart</button></span>
+</header>
 
-  <main id="main">
-    <header id="top">
-      <button class="icon" id="expandBtn" title="Show sidebar"></button>
-      <button id="titleBtn"><span id="chatTitle">New chat</span><span class="ic small" data-i="chev"></span></button>
-      <span class="grow"></span>
-      <span id="status"></span>
-    </header>
-
-    <section id="viewChat" class="view">
-      <div id="scroller">
-        <div id="hero"><span class="spark big"></span><h1 id="greet">Hello</h1></div>
-        <div id="msgs"></div>
-      </div>
-      <div id="limitBar"></div>
-      <div id="dock">
-        <div id="composer">
-          <div id="attBar"></div>
-          <div class="crow">
-            <textarea id="prompt" rows="1" placeholder="How can I help you today?"></textarea>
-            <button id="sendBtn" class="send" title="Send"></button>
-          </div>
-        </div>
-        <div id="underRow">
-          <input type="file" id="filePick" multiple hidden>
-          <button class="icon" id="plusBtn" title="Add files, connectors and more"></button>
-          <button class="icon" id="micBtn" title="Dictate"></button>
-          <span class="grow center" id="disclaimer">Claude is AI and can make mistakes.</span>
-          <button class="pill" id="modelBtn" title="Model and effort"><span id="modelName">Model</span> <span id="modelEffort" class="muted"></span></button>
-          <button class="pill" id="permBtn" title="Permission mode"></button>
-        </div>
-      </div>
-    </section>
-
-    <section id="viewProjects" class="view" hidden>
-      <div class="page">
-        <div class="page-head"><h2>Projects</h2></div>
-        <input id="projSearch" class="field" placeholder="Search projects">
-        <div id="projGrid"></div>
-      </div>
-    </section>
-
-    <section id="viewProject" class="view" hidden>
-      <div class="page">
-        <div class="page-head"><button class="link" id="backToProjects">‹ All projects</button></div>
-        <h2 id="projName"></h2>
-        <p id="projDesc" class="muted"></p>
-        <button class="primary" id="projNewChat">New chat in this project</button>
-        <div id="projChats"></div>
-      </div>
-    </section>
-
-    <div id="findBar" hidden><input id="findInput" placeholder="Find in chat"><span id="findCount"></span><button class="icon" id="findPrev" title="Previous">↑</button><button class="icon" id="findNext" title="Next">↓</button><button class="icon" id="findClose" title="Close">✕</button></div>
-  </main>
-</div>
-
-<div id="fullBar" hidden><button class="pill" id="backBtn">← Back to Claude Screen</button><span class="muted">claude.ai</span></div>
-
-<div id="panel" class="modal" hidden>
-  <div class="box wide">
-    <div class="mhead"><h3>Extensions</h3><button class="icon" data-close>✕</button></div>
+<div id="extModal" class="modal" hidden>
+  <div class="box">
+    <div class="mhead"><h3>Extensions</h3><button class="x" data-close>✕</button></div>
     <p class="muted">Loaded from your Chrome profile. Changes apply after a restart.</p>
     <div id="extList">Loading…</div>
     <details id="others"><summary>Other Chrome extensions (not loaded)</summary><div id="otherList"></div></details>
-    <div class="row gap"><button class="pill" id="resync">Re-copy logins from Chrome</button><button class="pill" id="restartBtn">Restart app</button><button class="pill" id="reloadBtn">Reload claude.ai</button></div>
+    <div class="row"><button class="btn" id="resync">Re-copy logins from Chrome</button><button class="btn" id="restartBtn">Restart app</button></div>
     <div id="ver" class="muted small"></div>
   </div>
 </div>
 
-<div id="searchModal" class="modal" hidden>
+<div id="cssModal" class="modal" hidden>
   <div class="box">
-    <input id="searchInput" class="field big" placeholder="Search chats and projects…">
-    <div id="searchResults"></div>
+    <div class="mhead"><h3>Customize look</h3><button class="x" data-close>✕</button></div>
+    <p class="muted">CSS applied on top of claude.ai. Leave empty for the exact original. Ask Claude for changes and they'll arrive with an update, or write your own here.</p>
+    <textarea id="cssBox" spellcheck="false" placeholder="/* example: bigger chat text */&#10;.font-claude-response { font-size: 18px !important; }"></textarea>
+    <div class="row"><button class="btn primary" id="cssSave">Apply</button><button class="btn" id="cssClear">Reset to original</button></div>
   </div>
 </div>
-
-<script src="app.js"></script>
+<script src="shell.js"></script>
 </body>
 </html>
